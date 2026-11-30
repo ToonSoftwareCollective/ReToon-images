@@ -2071,6 +2071,18 @@ static const char *jpg_decode(struct pic_job *j)
 	return NULL;
 }
 
+/* Inspect IHDR before the decoder allocates the full RGBA image. */
+static bool png_size_ok(const uint8_t *data, size_t len)
+{
+	LodePNGState state;
+	unsigned w = 0, h = 0, error;
+
+	lodepng_state_init(&state);
+	error = lodepng_inspect(&w, &h, &state, data, len);
+	lodepng_state_cleanup(&state);
+	return !error && w && h && w <= PIC_MAX_PIXELS / h;
+}
+
 static const char *pic_decode(struct pic_job *j)
 {
 	static const uint8_t png_sig[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
@@ -2084,6 +2096,8 @@ static const char *pic_decode(struct pic_job *j)
 		unsigned w, h;
 		uint32_t stride;
 
+		if (!png_size_ok(j->data, j->len))
+			return "invalid PNG or too large";
 		if (lodepng_decode32((unsigned char **)&png, &w, &h, j->data, j->len) || !png ||
 		    (size_t)w * h > PIC_MAX_PIXELS) {
 			if (png)
