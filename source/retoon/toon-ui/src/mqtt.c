@@ -17,8 +17,12 @@
  * The broker settings are those of toon-mqttd (mqtt.conf). The connection
  * lives in its own thread; what arrives is handled in the main loop.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* pthread_tryjoin_np */
+#endif
 #include <ctype.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <mosquitto.h>
@@ -47,9 +51,12 @@ struct conn {
 	char host[128], user[128], pass[256];
 	int port;
 	bool local;		/* the Toon's own broker: no broker was set */
-	volatile bool quit;
+	atomic_bool quit;
+	pthread_t thread;
+	bool joined;
+	struct conn *next;
 };
-static struct conn *cur;
+static struct conn *cur, *retired;
 
 struct item {
 	struct conn *from;
@@ -123,23 +130,60 @@ static void *run(void *arg)
 	}
 	mosquitto_disconnect(c->m);
 	mosquitto_destroy(c->m);
-	c->m = NULL;		/* the struct itself stays: queued items may still point at it */
+	/* The UI reaps this connection after the thread and its queue are done. */
 	return NULL;
+}
+
+/* A stopped thread can still have messages in the main loop's queue.
+   Called only after that round's detached batch has been consumed. */
+static void conn_reap(void)
+{
+	for (struct conn **pp = &retired; *pp;) {
+		struct conn *c = *pp;
+		bool queued = false;
+
+		if (!c->joined) {
+			if (pthread_tryjoin_np(c->thread, NULL)) {
+				pp = &c->next;
+				continue;
+			}
+			c->joined = true;
+		}
+		pthread_mutex_lock(&q_lock);
+		for (struct item *i = q_head; i; i = i->next)
+			if (i->from == c) {
+				queued = true;
+				break;
+			}
+		pthread_mutex_unlock(&q_lock);
+		if (queued) {
+			pp = &c->next;
+			continue;
+		}
+		*pp = c->next;
+		explicit_bzero(c->pass, sizeof(c->pass));
+		free(c);
+	}
 }
 
 static void conn_start(void)
 {
 	char buf[64], id[96] = "toon-ui-";
 	struct conn *c;
-	pthread_t th;
 
-	if (cur)
-		cur->quit = true;	/* its thread cleans up */
+	if (cur) {
+		cur->quit = true;
+		cur->next = retired;
+		retired = cur;
+	}
 	cur = NULL;
 	online = false;
 	for (struct mq *e = list; e; e = e->next)
 		e->subscribed = false;
 	c = calloc(1, sizeof(*c));
+	if (!c)
+		return;
+	atomic_init(&c->quit, false);
 	if (file_value(MQTT_CONF, "host", c->host, sizeof(c->host)) || !c->host[0]) {
 		/* no broker set: the Toon's own, for devices that use that one */
 		snprintf(c->host, sizeof(c->host), "127.0.0.1");
@@ -169,11 +213,13 @@ static void conn_start(void)
 	mosquitto_message_callback_set(c->m, cb_message);
 	set_status("mqtt", c->local ? "Not configured" : "Connecting");
 	cur = c;
-	if (pthread_create(&th, NULL, run, c)) {
+	if (pthread_create(&c->thread, NULL, run, c)) {
 		cur = NULL;
+		mosquitto_destroy(c->m);
+		explicit_bzero(c->pass, sizeof(c->pass));
+		free(c);
 		return;
 	}
-	pthread_detach(th);
 }
 
 /* ---- entities ------------------------------------------------------------- */
@@ -827,6 +873,7 @@ void mqtt_poll(void)
 		free(i->payload);
 		free(i);
 	}
+	conn_reap();
 	if (changed)
 		ent_flush();
 
