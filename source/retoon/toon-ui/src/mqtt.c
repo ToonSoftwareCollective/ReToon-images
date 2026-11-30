@@ -51,15 +51,20 @@ struct conn {
 };
 static struct conn *cur;
 
+#define QUEUE_MAX_BYTES (2u * 1024u * 1024u)
+#define QUEUE_MAX_ITEMS 512u
+#define QUEUE_POLL_ITEMS 32u
+
 struct item {
 	struct conn *from;
 	int kind;				/* 0 message, 1 connected, 2 disconnected */
 	char *topic, *payload;
-	size_t len;
+	size_t len, bytes;
 	struct item *next;
 };
 static struct item *q_head, **q_tail = &q_head;
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
+static size_t q_bytes, q_count, q_dropped;
 
 static char prefix[64] = "homeassistant", own_base[80], own_idbase[80];
 static bool online, list_dirty;
@@ -79,19 +84,84 @@ static void push(struct conn *c, int kind, const char *topic, const void *payloa
 {
 	struct item *i = calloc(1, sizeof(*i));
 
-	i->from = c;
+	if (!i)
+		return;
 	i->kind = kind;
+	i->from = c;
+	i->bytes = sizeof(*i);
 	if (topic) {
 		i->topic = strdup(topic);
 		i->payload = malloc(len + 1);
-		memcpy(i->payload, payload, len);
+		if (!i->topic || !i->payload) {
+			free(i->topic);
+			free(i->payload);
+			free(i);
+			return;
+		}
+		if (len)
+			memcpy(i->payload, payload, len);
 		i->payload[len] = 0;
 		i->len = len;
+		i->bytes += strlen(topic) + 1 + len + 1;
 	}
 	pthread_mutex_lock(&q_lock);
+	/* Preserve message order. Under overload discard new data, not commands
+	   selectively. Connection notices must still get through to resubscribe. */
+	while (kind && q_head &&
+		   (q_count >= QUEUE_MAX_ITEMS || i->bytes > QUEUE_MAX_BYTES - q_bytes)) {
+		struct item *old = q_head;
+		q_head = old->next;
+		if (!q_head)
+			q_tail = &q_head;
+		q_count--;
+		q_bytes -= old->bytes;
+		q_dropped++;
+		free(old->topic);
+		free(old->payload);
+		free(old);
+	}
+	if (q_count >= QUEUE_MAX_ITEMS || i->bytes > QUEUE_MAX_BYTES - q_bytes) {
+		q_dropped++;
+		pthread_mutex_unlock(&q_lock);
+		free(i->topic);
+		free(i->payload);
+		free(i);
+		return;
+	}
 	*q_tail = i;
 	q_tail = &i->next;
+	q_count++;
+	q_bytes += i->bytes;
 	pthread_mutex_unlock(&q_lock);
+}
+
+/* Leave the rest queued for the next screen round instead of draining a burst. */
+static struct item *take_items(void)
+{
+	struct item *head, **tail = &head;
+	static uint32_t warned;
+	size_t dropped = 0;
+
+	pthread_mutex_lock(&q_lock);
+	head = q_head;
+	for (unsigned n = 0; *tail && n < QUEUE_POLL_ITEMS; n++) {
+		q_bytes -= (*tail)->bytes;
+		q_count--;
+		tail = &(*tail)->next;
+	}
+	q_head = *tail;
+	*tail = NULL;
+	if (!q_head)
+		q_tail = &q_head;
+	if (q_dropped && now_ms() - warned >= 1000) {
+		dropped = q_dropped;
+		q_dropped = 0;
+		warned = now_ms();
+	}
+	pthread_mutex_unlock(&q_lock);
+	if (dropped)
+		fprintf(stderr, "MQTT: dropped %zu messages: input queue full\n", dropped);
+	return head;
 }
 
 static void cb_connect(struct mosquitto *m, void *arg, int rc)
@@ -788,11 +858,7 @@ void mqtt_poll(void)
 	char buf[96];
 	bool changed = false;
 
-	pthread_mutex_lock(&q_lock);
-	i = q_head;
-	q_head = NULL;
-	q_tail = &q_head;
-	pthread_mutex_unlock(&q_lock);
+	i = take_items();
 	for (; i; i = next) {
 		next = i->next;
 		if (i->from != cur) {
