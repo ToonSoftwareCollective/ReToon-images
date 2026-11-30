@@ -181,15 +181,45 @@ static int port = 8123, next_id = 1;
 static unsigned char *rx, *msg;
 static size_t rx_len, rx_cap, msg_len;
 
+/* A live websocket does not guarantee that each request gets an answer. */
+#define REQUEST_TIMEOUT_MS 60000u
+
 /* questions waiting for their "result" (ha_request) */
 struct pending {
 	int id;
+	uint32_t until;
 	ha_cb cb;
 	void *user;
 	struct pending *next;
 };
 static struct pending *pending;
 static char err[200];
+
+/* Detach first: a callback can send another request or restart the link. */
+static void pending_expire(uint32_t now)
+{
+	struct pending *expired = NULL;
+
+	for (struct pending **pp = &pending; *pp;) {
+		struct pending *p = *pp;
+
+		if ((int32_t)(now - p->until) < 0) {
+			pp = &p->next;
+			continue;
+		}
+		*pp = p->next;
+		p->next = expired;
+		expired = p;
+	}
+	while (expired) {
+		struct pending *p = expired;
+
+		expired = p->next;
+		snprintf(err, sizeof(err), "Home Assistant did not answer the request within 60 seconds");
+		p->cb(NULL, p->user);
+		free(p);
+	}
+}
 
 const char *ha_error(void) { return err; }
 
@@ -366,6 +396,7 @@ bool ha_request(cJSON *o, ha_cb cb, void *user)
 		return false;
 	p = calloc(1, sizeof(*p));
 	p->id = id;
+	p->until = now_ms() + REQUEST_TIMEOUT_MS;
 	p->cb = cb;
 	p->user = user;
 	p->next = pending;
@@ -662,6 +693,7 @@ void ha_poll(void)
 	uint32_t now = now_ms();
 	struct pollfd pf;
 
+	pending_expire(now);
 	if (st == H_IDLE) {
 		if ((int32_t)(now - t_retry) >= 0 && !job_run(token_cmd, on_token, NULL))
 			st = H_TOKEN;
