@@ -28,6 +28,14 @@ struct bind {
 	struct bind *next;
 };
 static struct entity *entities;
+#define ENTITY_BUCKETS 256u
+static struct entity *entity_index[ENTITY_BUCKETS];
+static unsigned entity_bucket(const char *id)
+{
+	uint32_t h = 2166136261u;
+	while (*id) { h ^= (unsigned char)*id++; h *= 16777619u; }
+	return h & (ENTITY_BUCKETS - 1);
+}
 static struct bind *binds;
 static char extra[16][96];	/* wanted for the thermostat, not for a card */
 static int nextra;
@@ -43,29 +51,29 @@ static void want_extras(void)
 		ent_get(app_ids[i])->wanted = true;
 }
 
-struct entity *ent_get(const char *id)
-{
-	struct entity *e;
-
-	for (e = entities; e; e = e->next)
-		if (!strcmp(e->id, id))
-			return e;
-	e = calloc(1, sizeof(*e));
-	snprintf(e->id, sizeof(e->id), "%s", id);
-	e->attr = cJSON_CreateObject();
-	e->next = entities;
-	entities = e;
-	return e;
-}
-
 struct entity *ent_find(const char *id)
 {
-	struct entity *e;
-
-	for (e = entities; e; e = e->next)
-		if (!strcmp(e->id, id))
-			return e;
+	if (!id) return NULL;
+	for (struct entity *e = entity_index[entity_bucket(id)]; e; e = e->hash_next)
+		if (!strcmp(e->id, id)) return e;
 	return NULL;
+}
+
+struct entity *ent_get(const char *id)
+{
+	struct entity *e = ent_find(id);
+	if (e) return e;
+	e = calloc(1, sizeof(*e));
+	if (!e) return NULL;
+	snprintf(e->id, sizeof(e->id), "%s", id);
+	e->attr = cJSON_CreateObject();
+	if (!e->attr) { free(e); return NULL; }
+	e->next = entities;
+	entities = e;
+	unsigned bucket = entity_bucket(e->id);
+	e->hash_next = entity_index[bucket];
+	entity_index[bucket] = e;
+	return e;
 }
 
 void ent_set(struct entity *e, const char *state)
