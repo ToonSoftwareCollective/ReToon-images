@@ -135,21 +135,29 @@ void ent_want(const char *const *ids, int n)
 
 bool ent_want_apps(const char *const *ids, int n)
 {
-	bool more = false;
+	bool changed = false;
+	struct entity *e;
+	struct bind *b;
 
+	/* Mark the new union separately so removals also trigger a subscription. */
+	char (*next_ids)[96] = n > 0 ? calloc(n, sizeof(*next_ids)) : NULL;
+	if (n > 0 && !next_ids) return false;
 	for (int i = 0; i < n; i++) {
-		struct entity *e = ent_find(ids[i]);
-
-		if (!e || !e->wanted)
-			more = true;
+		snprintf(next_ids[i], sizeof(*next_ids), "%s", ids[i]);
+		ent_get(ids[i]);
+	}
+	for (e = entities; e; e = e->next) {
+		bool wanted = false;
+		for (b = binds; b && !wanted; b = b->next) wanted = b->e == e;
+		for (int i = 0; i < nextra && !wanted; i++) wanted = !strcmp(extra[i], e->id);
+		for (int i = 0; i < n && !wanted; i++) wanted = !strcmp(next_ids[i], e->id);
+		if (e->wanted != wanted) changed = true;
+		e->wanted = wanted;
 	}
 	free(app_ids);
+	app_ids = next_ids;
 	napp_ids = n > 0 ? n : 0;
-	app_ids = napp_ids ? calloc(napp_ids, sizeof(*app_ids)) : NULL;
-	for (int i = 0; i < napp_ids; i++)
-		snprintf(app_ids[i], sizeof(app_ids[i]), "%s", ids[i]);
-	want_extras();
-	return more;
+	return changed;
 }
 
 void ent_flush(void)
