@@ -1270,7 +1270,7 @@ static void esp_write(uint8_t id, uint16_t val)
 		if (esp_has_entity("cooling_level"))
 			esp_set_number("cooling_level", round((int16_t)val / 256.0));
 		break;
-	/* to a tenth, the entities' step: f8.8 would show as 20.95703 °C
+	/* to a tenth, the entities' step: f8.8 would show as 20.95703 Â°C
 	   wherever the ESP is seen (Home Assistant) */
 	case 16:
 		esp_set_number("room_setpoint", round((int16_t)val / 25.6) / 10);
@@ -1459,11 +1459,9 @@ int main(int argc, char **argv)
 			bus_poll();
 			if (cmd_seen) {
 				cmd_seen = 0;
-				next_check = now_ms() + CHECK_S * 1000;
 				next_control = 0;
 				wait = 0;
 			}
-			continue;
 		}
 
 		if (now_ms() >= next_control) {
