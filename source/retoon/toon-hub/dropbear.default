@@ -7,3 +7,15 @@ for t in ed25519 ecdsa; do
 		DROPBEAR_ARGS="$DROPBEAR_ARGS -r /etc/dropbear/dropbear_${t}_host_key"
 done
 [ -n "$DROPBEAR_ARGS" ] || DROPBEAR_ARGS=-R
+
+# First boot and an invalid/missing saved hash must not expose the built-in
+# recovery password over the network. Public-key login remains available.
+custom_password=
+hash=$(head -n 1 /mnt/data/toon-os/config/root.hash 2>/dev/null | tr -d '\r\n')
+case "$hash" in
+'$'[56]'$'*)
+	if ! printf '%s' "$hash" | grep -q '[^A-Za-z0-9./$=,]'; then custom_password=1; fi
+	;;
+esac
+[ -n "$custom_password" ] || DROPBEAR_ARGS="$DROPBEAR_ARGS -s"
+unset hash custom_password

@@ -307,7 +307,7 @@ const NL = {
   'Change password': 'Wachtwoord wijzigen', 'The password is also shown on the ReToon itself (tap the Home Assistant icon).': 'Het wachtwoord staat ook op de ReToon zelf (tik op het Home Assistant-pictogram).',
   'Password for SSH (user root)': 'Wachtwoord voor SSH (gebruiker root)',
   'It cannot be read back: if you lose it, the only way to get in again is "Factory defaults" below.': 'Het is niet terug te lezen: ben je het kwijt, dan kom je alleen weer binnen via "Fabrieksinstellingen" hieronder.',
-  'You have set your own password.': 'Je hebt een eigen wachtwoord ingesteld.', 'The password is still the standard one, "toon".': 'Het wachtwoord is nog het standaardwachtwoord, "toon".',
+  'You have set your own password.': 'Je hebt een eigen wachtwoord ingesteld.', 'SSH accepts keys only until you set your own password.': 'SSH accepteert alleen sleutels totdat je een eigen wachtwoord instelt.',
   'Encryption': 'Versleuteling', 'Also allow plain http (not encrypted)': 'Ook gewoon http toestaan (niet versleuteld)', 'About the certificate': 'Over het certificaat',
   'This page runs over https with a certificate this ReToon made itself, so your browser warns once.': 'Deze pagina werkt via https met een certificaat dat deze ReToon zelf maakte, dus je browser waarschuwt één keer.',
   'No certificate could be made, so https is off.': 'Er kon geen certificaat worden gemaakt, dus https staat uit.', 'Details': 'Details', 'Factory defaults': 'Fabrieksinstellingen',

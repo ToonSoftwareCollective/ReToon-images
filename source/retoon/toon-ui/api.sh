@@ -513,9 +513,14 @@ JSON
 	hash=$(printf '%s' "$new" | mkpasswd -m sha512 -P 0 2>/dev/null)
 	case "$hash" in '$6$'*) ;; *) fail "Cannot make the password" "500 Internal Server Error" ;; esac
 	rw || fail "Cannot write the settings" "500 Internal Server Error"
-	echo "$hash" > $DIR/root.hash.new && chmod 600 $DIR/root.hash.new && mv $DIR/root.hash.new $DIR/root.hash
+	if ! { printf '%s\n' "$hash" > $DIR/root.hash.new && chmod 600 $DIR/root.hash.new && mv $DIR/root.hash.new $DIR/root.hash; }; then
+		rm -f $DIR/root.hash.new; ro
+		fail "Cannot write the password" "500 Internal Server Error"
+	fi
 	ro
 	/etc/init.d/S39toon-rootpw start
+	# Re-read the first-boot key-only policy after a password was chosen.
+	(/etc/init.d/S50dropbear restart >/dev/null 2>&1 </dev/null &)
 	ok
 	;;
 "POST /settings/factory")

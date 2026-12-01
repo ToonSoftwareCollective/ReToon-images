@@ -1164,7 +1164,7 @@ async function loadSettings() {
   nm.value = s.own_hostname || '';
   nm.placeholder = s.default_hostname;
   $('#f-boot').autoboot.checked = s.autoboot === '1';
-  $('#rootpw-state').textContent = s.root_pw_own ? 'You have set your own password.' : 'The password is still the standard one, "toon".';
+  $('#rootpw-state').textContent = s.root_pw_own ? 'You have set your own password.' : 'SSH accepts keys only until you set your own password.';
   const web = $('#f-web');
   web.http.checked = s.web_http === 'on';
   $('#web-fp').textContent = s.web_fingerprint ? T`Certificate fingerprint (SHA-256): ${s.web_fingerprint}` :
