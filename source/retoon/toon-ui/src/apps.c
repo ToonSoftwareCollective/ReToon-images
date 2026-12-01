@@ -2490,16 +2490,24 @@ static void pic_show(struct pic_use *u, lv_draw_buf_t *buf)
 /* a new picture (pixels B, G, R, A) into a draw buffer of its own */
 static void pic_set(struct pic *p, const uint8_t *px, int w, int h)
 {
-	lv_draw_buf_t *old = p->buf, *b = lv_draw_buf_create(w, h, LV_COLOR_FORMAT_ARGB8888, 0);
+	lv_draw_buf_t *old = p->buf, *b = old;
+	bool reuse = old && old->header.w == (uint32_t)w && old->header.h == (uint32_t)h &&
+		old->header.cf == LV_COLOR_FORMAT_ARGB8888;
+	if (reuse)
+		lv_image_cache_drop(old);
+	else
+		b = lv_draw_buf_create(w, h, LV_COLOR_FORMAT_ARGB8888, 0);
 
 	if (!b)
 		return;
 	for (int y = 0; y < h; y++)
 		memcpy(b->data + y * b->header.stride, px + (size_t)y * w * 4, (size_t)w * 4);
 	p->buf = b;
-	for (struct pic_use *u = p->uses; u; u = u->next)
+	for (struct pic_use *u = p->uses; u; u = u->next) {
 		pic_show(u, b);
-	if (old) {
+		lv_obj_invalidate(u->o);
+	}
+	if (old && !reuse) {
 		lv_image_cache_drop(old);
 		lv_draw_buf_destroy(old);
 	}
