@@ -11,6 +11,11 @@ try { LANG = localStorage.lang || 'nl'; } catch (e) { /* private window */ }
 document.documentElement.lang = LANG;
 
 const NL = {
+  'Time synchronisation': 'Tijdsynchronisatie', 'NTP server': 'NTP-server',
+  'A hostname or IP address. Leave empty to use pool.ntp.org. Saving restarts time synchronisation.': 'Een hostnaam of IP-adres. Laat leeg om pool.ntp.org te gebruiken. Opslaan herstart de tijdsynchronisatie.',
+  'Saved. Time synchronisation restarted.': 'Opgeslagen. Tijdsynchronisatie herstart.',
+  'Use an NTP hostname or IP address, without a port': 'Gebruik een NTP-hostnaam of IP-adres, zonder poortnummer',
+
   // header and tabs
   'Overview': 'Overzicht', 'Screen': 'Scherm', 'Thermostat': 'Thermostaat', 'Connections': 'Verbindingen',
   'Apps': 'Apps', 'System': 'Systeem', 'Undo changes': 'Wijzigingen ongedaan maken', 'Send to ReToon': 'Naar ReToon sturen',
