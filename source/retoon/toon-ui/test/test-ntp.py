@@ -23,7 +23,7 @@ case 'POST /settings/ntp' in
 """ + route + '\nesac\n'
 script += "cat > \"$T/api\" <<'API'\n" + handler + 'API\n'
 script += r"""
-for INPUT in '' 'ntp.example.org' '10.0.0.1' '2001:db8::1' '::1'; do
+for INPUT in '' 'ntp.example.org' '10.0.0.1' '2001:db8::1' '::1' '::ffff:10.0.0.1' '2001:db8:0:0:0:0:0:1'; do
  export INPUT
  sh "$T/api" > "$T/result"
  grep -q '200 OK' "$T/result"
@@ -31,7 +31,7 @@ for INPUT in '' 'ntp.example.org' '10.0.0.1' '2001:db8::1' '::1'; do
  ls -l "$T/ntp.conf" | grep -q "^-rw-------"
 done
 cp "$T/ntp.conf" "$T/before"
-for INPUT in '-q' 'host name' 'https://ntp.example.org' 'a;touch /tmp/nope' "$(printf '%0254d' 0)"; do
+for INPUT in '1.2.3.4:123' 'ntp.example.org:123' ':123' 'host:' '-q' 'host name' 'https://ntp.example.org' 'a;touch /tmp/nope' "$(printf '%0254d' 0)"; do
  export INPUT
  sh "$T/api" > "$T/result"
  grep -q '400 Bad Request' "$T/result"

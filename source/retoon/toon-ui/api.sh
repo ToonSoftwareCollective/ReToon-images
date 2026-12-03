@@ -559,6 +559,11 @@ JSON
 		[ ${#server} -le 253 ] && printf '%s\n' "$server" | grep -Eq '^[A-Za-z0-9:][A-Za-z0-9.:-]*$' ||
 			fail "Use an NTP hostname or IP address, without a port"
 	fi
+	# A single colon is host:port, not an IPv6 address.
+	case "$server" in
+	*:*:*) ;;
+	*:*) fail "Use an NTP hostname or IP address, without a port" ;;
+	esac
 	tmp=$(mktemp /tmp/toon-ntp.XXXXXX) || fail "Cannot write the settings" "500 Internal Server Error"
 	printf 'server=%s\n' "$server" > "$tmp"
 	if ! rw; then rm -f "$tmp"; fail "Cannot write the settings" "500 Internal Server Error"; fi
