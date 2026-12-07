@@ -34,8 +34,7 @@ fi
 
 CONFIG=/mnt/data/toon-os/config
 FIRMWARE=/mnt/data/toon-os/firmware
-BT_SKIP=/tmp/bt-no-restart	# no Bluetooth restart to wait for (see the end)
-BT_N0=0
+BT_DONE=/tmp/bt-patch-read	# Bluetooth no longer needs p4 (see the end)
 
 # The firmware of the WiFi and Bluetooth chip is in no image: it sits on p4,
 # copied there by the installer from the Toon's original software. The WiFi
@@ -63,22 +62,35 @@ wifi_sleep_clock() {
 }
 
 radio_firmware() {
-	[ -d $FIRMWARE/brcm ] || { echo "toon initrd: no radio firmware on p4 ($FIRMWARE/brcm)"; : > $BT_SKIP; return; }
+	[ -d $FIRMWARE/brcm ] || { echo "toon initrd: no radio firmware on p4 ($FIRMWARE/brcm)"; : > $BT_DONE; return; }
 	wifi_sleep_clock
 	echo -n $FIRMWARE > /sys/module/firmware_class/parameters/path
-	# Bluetooth: started without its patch file; start it again. In the
-	# background: the bind returns only when the patch is through the UART,
-	# about 2.5 s that held up the whole start, and Bluetooth is only needed
-	# by bluetoothd (S40). The patch file itself is read from p4 at the start
-	# of that; the end waits for that (BT_N0), not for the upload.
-	BT_N0=$(dmesg | grep -c 'hci0: BCM.*Patch')
-	ls -d /sys/bus/serial/drivers/hci_uart_bcm/serial* > /dev/null 2>&1 || : > $BT_SKIP
+	# Bluetooth: the driver asks for its patch file while it starts. When
+	# that was before the path above was set, it went on without the patch
+	# ("Patch file not found"): start it again. When it found the patch
+	# (the path was set in time), leave it: restarting would wait for the
+	# upload (~2 s) and then miss /sys, moved at the end. In the background;
+	# the end waits only until the patch file was read from p4 (BT_DONE).
+	BT_DRV=/sys/bus/serial/drivers/hci_uart_bcm
+	ls -d $BT_DRV/serial* > /dev/null 2>&1 || : > $BT_DONE
 	(
-		for d in /sys/bus/serial/drivers/hci_uart_bcm/serial*; do
+		# relative paths from here on: they keep working after /sys moved
+		cd $BT_DRV 2> /dev/null || exit 0
+		found() { dmesg | grep -c "hci0: .*' Patch"; }
+		tried() { dmesg | grep -c -e "hci0: .*' Patch" -e 'hci0: BCM: firmware Patch file not found'; }
+		i=0
+		while [ "$(tried)" -eq 0 ] && [ $i -lt 60 ]; do sleep 0.05; i=$((i + 1)); done
+		[ "$(found)" -gt 0 ] && { : > $BT_DONE; exit 0; }
+		n=$(tried)
+		for d in serial*; do
 			[ -e "$d" ] || continue
-			echo "${d##*/}" > /sys/bus/serial/drivers/hci_uart_bcm/unbind 2>/dev/null
-			echo "${d##*/}" > /sys/bus/serial/drivers/hci_uart_bcm/bind 2>/dev/null
+			echo "$d" > unbind 2> /dev/null
+			echo "$d" > bind 2> /dev/null &
 		done
+		i=0
+		while [ "$(tried)" -le "$n" ] && [ $i -lt 60 ]; do sleep 0.05; i=$((i + 1)); done
+		: > $BT_DONE
+		wait
 	) &
 	[ -e /sys/class/net/wlan0 ] && return
 	for d in /sys/bus/sdio/devices/*; do
@@ -133,10 +145,10 @@ mount -t overlay overlay -o lowerdir=/mnt/ro,upperdir=/mnt/rw/upper,workdir=/mnt
 
 mkdir -p /mnt/root/mnt/data /mnt/root/mnt/ro
 # Bluetooth (radio_firmware) reads its patch file from /mnt/data: wait until
-# it did (a new "hci0: BCM ... Patch" line, also "Patch file not found")
-# before /mnt/data moves; the upload to the chip goes on by itself
+# it did (BT_DONE) before /mnt/data moves; the upload to the chip goes on by
+# itself
 i=0
-while [ ! -e $BT_SKIP ] && [ $i -lt 40 ] && [ "$(dmesg | grep -c 'hci0: BCM.*Patch')" -le "$BT_N0" ]; do
+while [ ! -e $BT_DONE ] && [ $i -lt 80 ]; do
 	sleep 0.05
 	i=$((i + 1))
 done
