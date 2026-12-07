@@ -3510,6 +3510,9 @@ void dash_load(void)
 		lv_obj_set_style_radius(b, S(12), 0);
 		lv_obj_set_style_pad_all(b, 0, 0);
 		lv_obj_add_event_cb(b, on_nav, LV_EVENT_CLICKED, (void *)(intptr_t)nviews);
+		/* down to the screen edge: a tap on the name often comes in below
+		   the panel's range and ends up on the bottom row (#34) */
+		lv_obj_set_ext_click_area(b, S(5));
 		l = text(b, i_mid, C_TEXT, mdi(icon, "mdi:view-dashboard"));
 		if (icons_only) {
 			lv_obj_center(l);
