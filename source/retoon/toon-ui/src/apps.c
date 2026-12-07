@@ -131,6 +131,13 @@
  * WAV, as toon-sound plays), before the user's sounds of the same name;
  * retoon.model is "toon1" or "toon2" (the Toon 1's speaker is much louder
  * than the Toon 2's buzzer, for example).
+ * Level 18: pictures from the app's own folder: el.image({file: "cat.png"})
+ * shows a JPEG, PNG or GIF from it ("frames/cat1.png" for a subfolder),
+ * without network, decoded once per size and kept like a URL's picture;
+ * el.set({file}) on such an image shows another one (at once when it is
+ * already decoded at that size); retoon.preload(files, {w, h}) decodes
+ * pictures ahead at the size they will be shown, so a change of picture
+ * (an animation drawn as separate pictures) never waits.
  */
 #include <ctype.h>
 #include <unistd.h>
@@ -149,7 +156,7 @@
 #include "gif.h"
 #include "ui.h"
 
-#define APPS_API	17
+#define APPS_API	18
 #define APPS_DIR	"/mnt/data/toon-os/apps"
 #define APPS_CONF	CONFIG_DIR "/apps"
 #define MAX_APPS	16
@@ -1164,6 +1171,8 @@ static JSValue js_time(JSContext *ctx, JSValueConst this, int argc, JSValueConst
    a time picker's value */
 static lv_obj_t *frame_of(lv_obj_t *o);
 
+static bool image_set_file(JSContext *ctx, lv_obj_t *o, JSValueConst opts);
+
 static JSValue js_set(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 {
 	lv_obj_t *o = el_obj(ctx, this);
@@ -1248,6 +1257,8 @@ static JSValue js_set(JSContext *ctx, JSValueConst this, int argc, JSValueConst 
 		return JS_UNDEFINED;
 	}
 	apply_opts(ctx, o, opts);
+	if (!image_set_file(ctx, o, opts))
+		return JS_EXCEPTION;
 	return JS_UNDEFINED;
 }
 
@@ -2077,6 +2088,7 @@ static void fetch_poll(void)
 #define PIC_MAX_PIXELS	(4096 * 4096)	/* larger ones are not decoded */
 #define PIC_RETRY_MS	5000		/* a camera or stream again after a failure */
 #define STREAM_MAX	(3 << 20)	/* a stream's frame larger than this is dropped */
+#define PIC_FILE_MAX	(8 << 20)	/* an app's own picture file, at most */
 
 struct pic_use {
 	struct app *a;
@@ -2093,6 +2105,7 @@ struct pic {
 	int w, h;			/* decoded to fit in this (screen pixels) */
 	int every;			/* seconds between new ones; 0: once */
 	char *camera;			/* a Home Assistant camera, not a URL */
+	bool local;			/* url is a file of an app (level 18) */
 	bool stream;			/* MJPEG: frames as they come */
 	int fps;			/* a stream's frames a second, at most */
 	struct request *req;		/* a stream's open request */
@@ -2119,7 +2132,7 @@ struct pic {
 
 static struct pic *pics;
 static pthread_mutex_t pic_lock = PTHREAD_MUTEX_INITIALIZER;
-#define ALL_MAX_PICTURES 32u
+#define ALL_MAX_PICTURES 64u
 #define APP_MAX_PICTURE_USES 64u
 #define PICTURE_CACHE_BUDGET (16u << 20)
 static unsigned decode_jobs;
@@ -2561,6 +2574,31 @@ static void pic_fail(struct pic *p, const char *why)
 	snprintf(p->err, sizeof(p->err), "%s", why);
 }
 
+/* an app's own picture (level 18): read from p4, then decoded as one from a
+   URL. A file that is not there or cannot be read is not tried again. */
+static void pic_read_file(struct pic *p)
+{
+	FILE *f = fopen(p->url, "rb");
+	struct stat st;
+	uint8_t *data = NULL;
+
+	p->got = now_ms();
+	if (!f) {
+		pic_fail(p, "no such file in the app's folder");
+		return;
+	}
+	if (fstat(fileno(f), &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > PIC_FILE_MAX ||
+	    !(data = malloc(st.st_size)) || fread(data, 1, st.st_size, f) != (size_t)st.st_size) {
+		fclose(f);
+		free(data);
+		pic_fail(p, "file empty, too large (8 MB) or unreadable");
+		return;
+	}
+	fclose(f);
+	p->failed = false;
+	pic_decode_start(p, data, st.st_size);	/* the thread frees it */
+}
+
 /* Home Assistant signed the camera's path: get it with that signature */
 static void on_signed(cJSON *result, void *user)
 {
@@ -2589,6 +2627,10 @@ static void pic_fetch(struct pic *p)
 	char path[300];
 	cJSON *o;
 
+	if (p->local) {
+		pic_read_file(p);
+		return;
+	}
 	if (!p->camera) {
 		pic_get(p, p->url, NULL, true);
 		return;
@@ -2910,13 +2952,185 @@ static bool opt_bool(JSContext *ctx, JSValueConst o, const char *key)
 	return b;
 }
 
-/* el.image({url | camera, stream, fps, every, user, password, auth, headers,
+/* an app's own picture: APPS_DIR/<id>/<name>, name of letters, digits and
+   - _ . in up to 4 parts split by /, none starting with a dot, ending in
+   .png, .jpg, .jpeg or .gif. NULL (and a JS error) when it is not such a name. */
+static char *app_picture_path(JSContext *ctx, const char *name)
+{
+	struct app *a = app_of(ctx);
+	const char *c, *ext;
+	char path[512];
+	int parts = 1;
+	bool start = true;
+
+	if (!a || !name || !*name || strlen(name) > 128)
+		goto bad;
+	for (c = name; *c; c++) {
+		if (*c == '/') {
+			if (start || ++parts > 4)
+				goto bad;
+			start = true;
+			continue;
+		}
+		if (start && *c == '.')
+			goto bad;
+		if (!isalnum((unsigned char)*c) && *c != '-' && *c != '_' && *c != '.')
+			goto bad;
+		start = false;
+	}
+	if (start)
+		goto bad;
+	ext = strrchr(name, '.');
+	if (!ext || (strcasecmp(ext, ".png") && strcasecmp(ext, ".jpg") && strcasecmp(ext, ".jpeg") &&
+		     strcasecmp(ext, ".gif")))
+		goto bad;
+	snprintf(path, sizeof(path), APPS_DIR "/%s/%s", a->id, name);
+	return strdup(path);
+bad:
+	JS_ThrowTypeError(ctx, "file needs a .png, .jpg or .gif in the app's folder, such as \"cat.png\" or \"frames/cat1.png\"");
+	return NULL;
+}
+
+/* the picture of an app's file at w x h: the one there is, else a new one
+   (taking path over; freed when there is no room). NULL: limit reached. */
+static struct pic *pic_of_file(char *path, int w, int h)
+{
+	struct pic *p;
+	unsigned count = 0;
+
+	for (p = pics; p; p = p->next) {
+		if (p->local && p->w == w && p->h == h && !strcmp(p->url, path)) {
+			free(path);
+			return p;
+		}
+		count++;
+	}
+	p = count < ALL_MAX_PICTURES ? calloc(1, sizeof(*p)) : NULL;
+	if (!p) {
+		free(path);
+		return NULL;
+	}
+	p->url = path;
+	p->local = true;
+	p->w = w;
+	p->h = h;
+	p->fps = 1;
+	p->unused = now_ms();
+	p->next = pics;
+	pics = p;
+	return p;
+}
+
+/* el.set({file}) on an image of an app's own picture: show another one, at
+   once when it is already decoded at this size (retoon.preload). false
+   with a JS error for a wrong name or no room. */
+static bool image_set_file(JSContext *ctx, lv_obj_t *o, JSValueConst opts)
+{
+	JSValue v = JS_GetPropertyStr(ctx, opts, "file");
+	struct pic_use *u = NULL, **pp;
+	struct pic *p, *old;
+	const char *s;
+	char *path;
+	int w, h;
+
+	if (!JS_IsString(v)) {
+		JS_FreeValue(ctx, v);
+		return true;
+	}
+	for (p = pics; p && !u; p = p->next)
+		for (struct pic_use *q = p->uses; q; q = q->next)
+			if (q->a == app_of(ctx) && (q->o == o || (q->cover && lv_obj_get_parent(q->o) == o))) {
+				u = q;
+				break;
+			}
+	if (!u || !u->p->local) {
+		JS_FreeValue(ctx, v);
+		return true;	/* not an image of a file: nothing to change */
+	}
+	s = JS_ToCString(ctx, v);
+	JS_FreeValue(ctx, v);
+	path = app_picture_path(ctx, s);
+	JS_FreeCString(ctx, s);
+	if (!path)
+		return false;
+	old = u->p;
+	if (!strcmp(old->url, path)) {
+		free(path);
+		return true;
+	}
+	w = old->w;
+	h = old->h;
+	if (!(p = pic_of_file(path, w, h))) {
+		JS_ThrowRangeError(ctx, "picture limit reached or out of memory");
+		return false;
+	}
+	for (pp = &old->uses; *pp; pp = &(*pp)->next)
+		if (*pp == u) {
+			*pp = u->next;
+			break;
+		}
+	if (!old->uses)
+		old->unused = now_ms();
+	u->p = p;
+	u->next = p->uses;
+	p->uses = u;
+	/* not decoded yet: empty until it is, never the old one's buffer,
+	   which may be freed in the meantime */
+	pic_show(u, p->buf);
+	lv_obj_invalidate(u->o);
+	if (!p->buf && !p->loading && !p->decoding && !p->failed)
+		pic_fetch(p);
+	return true;
+}
+
+/* retoon.preload(files, {w, h}): decode an app's own pictures ahead at the
+   size el.image will show them (w x h as given there; standard 320 x 240) */
+static JSValue js_preload(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
+{
+	JSValueConst list = argc > 0 ? argv[0] : JS_UNDEFINED, opts = argc > 1 ? argv[1] : JS_UNDEFINED;
+	double w = 320, h = 240;
+	int64_t n = 0;
+
+	(void)this;
+	opt_num(ctx, opts, "w", &w);
+	opt_num(ctx, opts, "h", &h);
+	/* a list of names, or one name */
+	if (JS_IsArray(ctx, list))
+		array_len(ctx, list, &n);
+	if (n > ALL_MAX_PICTURES)
+		return JS_ThrowRangeError(ctx, "at most %u pictures", ALL_MAX_PICTURES);
+	for (int64_t i = 0; i < (JS_IsArray(ctx, list) ? n : 1); i++) {
+		JSValue v = JS_IsArray(ctx, list) ? JS_GetPropertyUint32(ctx, list, i) : JS_DupValue(ctx, list);
+		const char *s = JS_IsString(v) ? JS_ToCString(ctx, v) : NULL;
+		char *path = s ? app_picture_path(ctx, s) : NULL;
+		struct pic *p;
+
+		JS_FreeCString(ctx, s);
+		JS_FreeValue(ctx, v);
+		if (!path) {
+			if (!s)
+				JS_ThrowTypeError(ctx, "preload needs file names");
+			return JS_EXCEPTION;
+		}
+		if (!(p = pic_of_file(path, S(w), S(h))))
+			return JS_ThrowRangeError(ctx, "picture limit reached or out of memory");
+		if (!p->uses)
+			p->unused = now_ms();
+		if (!p->buf && !p->loading && !p->decoding && !p->failed)
+			pic_fetch(p);
+	}
+	return JS_UNDEFINED;
+}
+
+/* el.image({url | camera | file, stream, fps, every, user, password, auth, headers,
    x, y, w, h, align, radius, ...}) */
 static JSValue js_image(JSContext *ctx, JSValueConst this, int argc, JSValueConst *argv)
 {
 	lv_obj_t *parent = el_obj(ctx, this), *o;
 	JSValueConst opts = argc > 0 ? argv[0] : JS_UNDEFINED;
 	char *url = opt_str(ctx, opts, "url"), *camera = opt_str(ctx, opts, "camera"), *user, *password, *auth;
+	char *file = opt_str(ctx, opts, "file");
+	bool local = false;
 	bool stream = opt_bool(ctx, opts, "stream");
 	bool cover = opt_bool(ctx, opts, "cover");
 	struct pic *p;
@@ -2926,6 +3140,20 @@ static JSValue js_image(JSContext *ctx, JSValueConst this, int argc, JSValueCons
 	JSValue hv;
 	lv_obj_t *box = NULL;	/* cover: the area, which cuts off the rest */
 
+	if (file) {
+		/* an app's own picture (level 18): kept by its path */
+		char *path = app_picture_path(ctx, file);
+
+		free(file);
+		free(url);
+		free(camera);
+		if (!path)
+			return JS_EXCEPTION;
+		url = path;
+		camera = NULL;
+		local = true;
+		stream = false;
+	}
 	if (!parent) {
 		free(url);
 		free(camera);
@@ -2938,7 +3166,9 @@ static JSValue js_image(JSContext *ctx, JSValueConst this, int argc, JSValueCons
 	if ((url && strlen(url) > 8192) || own_uses >= APP_MAX_PICTURE_USES) {
 		free(url); free(camera); return JS_ThrowRangeError(ctx, "too many image elements");
 	}
-	if (camera) {
+	if (local) {
+		;
+	} else if (camera) {
 		bool image = !strncmp(camera, "image.", 6);
 		bool ok = (image || !strncmp(camera, "camera.", 7)) && strlen(camera) < 128 &&
 			  !strpbrk(camera, "/?&# ");
@@ -2959,7 +3189,7 @@ static JSValue js_image(JSContext *ctx, JSValueConst this, int argc, JSValueCons
 			stream = false;
 	} else if (!url || (strncmp(url, "http://", 7) && strncmp(url, "https://", 8))) {
 		free(url);
-		return JS_ThrowTypeError(ctx, "image needs an http or https url, or a camera");
+		return JS_ThrowTypeError(ctx, "image needs an http or https url, a camera, or a file");
 	}
 	if (cover) {
 		/* the picture is scaled up past the area (pic_show): a box of
@@ -2993,7 +3223,8 @@ static JSValue js_image(JSContext *ctx, JSValueConst this, int argc, JSValueCons
 
 	for (p = pics; p; p = p->next)
 		if (!strcmp(p->url, url) && p->w == w && p->h == h && same(p->user, user) &&
-		    same(p->password, password) && p->stream == stream && !p->camera == !camera)
+		    same(p->password, password) && p->stream == stream && !p->camera == !camera &&
+		    p->local == local)
 			break;
 	if (p) {
 		free(url);
@@ -3012,6 +3243,7 @@ static JSValue js_image(JSContext *ctx, JSValueConst this, int argc, JSValueCons
 		}
 		p->url = url;
 		p->camera = camera;
+		p->local = local;
 		p->stream = stream;
 		p->user = user;
 		p->password = password;
@@ -3047,7 +3279,7 @@ static JSValue js_image(JSContext *ctx, JSValueConst this, int argc, JSValueCons
 		p->next = pics;
 		pics = p;
 	}
-	p->every = stream || every <= 0 ? 0 : every < 2 ? 2 : (int)every;
+	p->every = stream || local || every <= 0 ? 0 : every < 2 ? 2 : (int)every;
 	p->fps = fps < 1 ? 1 : fps > 10 ? 10 : (int)fps;
 	u = calloc(1, sizeof(*u));
 	if (!u) { lv_obj_delete(box ? box : o); return JS_ThrowOutOfMemory(ctx); }
@@ -3817,6 +4049,7 @@ static JSValue js_theme(JSContext *ctx, JSValueConst this)
 static const JSCFunctionListEntry retoon_funcs[] = {
 	JS_CFUNC_DEF("notify", 2, js_notify),
 	JS_CFUNC_DEF("sound", 2, js_sound),
+	JS_CFUNC_DEF("preload", 2, js_preload),
 	JS_CFUNC_DEF("call", 3, js_call),
 	JS_CFUNC_DEF("watch", 2, js_watch),
 	JS_CFUNC_DEF("state", 1, js_state),
