@@ -62,6 +62,7 @@ const NL = {
   'In the navigation bar': 'In de navigatiebalk',
   'Hold the WiFi icon to see the address and login of the web interface.': 'Houd het wifi-pictogram ingedrukt voor het adres en de inloggegevens van de webinterface.',
   'Buttons work at once on the dimmed screen': 'Knoppen werken meteen op het gedimde scherm',
+  'Always night theme while dimmed': 'Altijd nachtthema op het gedimde scherm',
   'Without this, the first touch only wakes the screen. It always does when the screen is off, or shows its own page while dimmed.': 'Zonder deze optie maakt de eerste aanraking het scherm alleen wakker. Dat is altijd zo als het scherm uit is, of gedimd een eigen pagina toont.',
   'Go back to the home page when the screen is not touched': 'Terug naar de startpagina als het scherm niet wordt aangeraakt', 'Go back after (seconds)': 'Terug na (seconden)', 'Show only icons in the navigation bar': 'Alleen pictogrammen in de navigatiebalk tonen', 'Slide the pages when swiping': "Pagina's laten schuiven bij vegen",
   'Presets and week program under the thermostat': 'Standen en weekprogramma onder de thermostaat',

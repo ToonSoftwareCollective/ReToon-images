@@ -3848,6 +3848,7 @@ void dash_touch_pass(bool pass)
 bool dash_dim(bool on)
 {
 	is_dimmed = on;
+	t_tick = 0;	/* dash_poll looks at the theme at once (Night while dimmed) */
 	if (on)
 		group_close();	/* not left open on the dimmed screen */
 	if (!on) {
@@ -4006,6 +4007,7 @@ static uint32_t theme_palettes[2][UI_COLOR_COUNT];
 static enum { THEME_NIGHT, THEME_DAY, THEME_AUTO } theme_mode;
 static int theme_day_from, theme_night_from;
 static bool theme_day_now;	/* the day palette is in use */
+static bool theme_dim_night;	/* the night palette while the screen is dimmed (Screen, Brightness) */
 
 bool dash_theme_day(void)
 {
@@ -4060,6 +4062,7 @@ static void theme_read(void)
 		else if (!strcmp(value, "auto"))
 			theme_mode = THEME_AUTO;
 	}
+	theme_dim_night = !file_value(UI_CONF, "dim_night", value, sizeof(value)) && atoi(value) == 1;
 	theme_day_from = file_value(UI_CONF, "theme_day_from", value, sizeof(value)) ?
 		420 : theme_minutes(value, 420);
 	theme_night_from = file_value(UI_CONF, "theme_night_from", value, sizeof(value)) ?
@@ -4090,6 +4093,9 @@ static bool theme_apply(void)
 			}
 		}
 	}
+	/* dimmed (or off): the night palette, whatever Day or Automatic say */
+	if (theme_dim_night && is_dimmed)
+		day = false;
 	theme_day_now = day;
 	if (!memcmp(ui_colors, theme_palettes[day], sizeof(ui_colors)))
 		return false;
