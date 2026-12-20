@@ -6,7 +6,12 @@
  * that came with the Toon for the P1 port of a smart meter. The readings of
  * the adapters the user turned on are published as retoon/meter, where the
  * rest of ReToon finds them as its own values (MQTT, Home Assistant, the
- * screen). Nothing is sent to the network: what Z-Wave JS sees is unchanged.
+ * screen).
+ *
+ * When no external Z-Wave client is connected, toon-zwaved also polls each
+ * endpoint (1, 3..7) periodically with Quby's Meter Table Current Data Get
+ * (0x3D 0x0C) so adapters that only push on change (such as HAE_METER_v3)
+ * report all tariffs and export registers immediately as well.
  *
  *   retoon/meters   found=<nodes>        every meter adapter seen
  *   retoon/meter    n<node>_<what>=<value> for the ones turned on
@@ -29,208 +34,284 @@
 #include "meter.h"
 #include <toonbus.h>
 
-#ifndef CONF	/* other paths for a test */
-#define CONF	"/mnt/data/toon-os/config/zwave.conf"
-#define FOUND	"meters"	/* on the Toon's own MQTT broker (libtoonbus) */
-#define VALUES	"meter"
+#ifndef CONF    /* other paths for a test */
+#define CONF    "/mnt/data/toon-os/config/zwave.conf"
+#define FOUND   "meters"        /* on the Toon's own MQTT broker (libtoonbus) */
+#define VALUES  "meter"
 #endif
-#define MAX_NODES	8
-#define MAX_VALUES	64
+#define MAX_NODES       8
+#define MAX_VALUES      64
 
 static int found[MAX_NODES], nfound;
 static int enabled[MAX_NODES], nenabled;
 static time_t conf_mtime = -1;
 static struct value {
-	int node;
-	char what[24];
-	char text[24];
-	int have;		/* totals: a reading was accepted */
-	double ok, t_ok;	/* the last accepted reading and when */
-	int npend;		/* readings in a row that agree with pend */
-	double pend, t_pend;
+        int node;
+        char what[24];
+        char text[24];
+        int have;               /* totals: a reading was accepted */
+        double ok, t_ok;        /* the last accepted reading and when */
+        int npend;              /* readings in a row that agree with pend */
+        double pend, t_pend;
 } values[MAX_VALUES];
 static int nvalues;
 
 static int is_enabled(int node)
 {
-	for (int i = 0; i < nenabled; i++)
-		if (enabled[i] == node)
-			return 1;
-	return 0;
+        for (int i = 0; i < nenabled; i++)
+                if (enabled[i] == node)
+                        return 1;
+        return 0;
 }
 
 int meter_any_enabled(void)
 {
-	return nenabled > 0;
+        return nenabled > 0;
+}
+
+/*
+ * Build one Serial API FUNC_SEND_DATA frame for Quby's Meter Table Current
+ * Data Get (0x3D 0x0C) on the next endpoint of an enabled meter adapter.
+ * Polls one endpoint per second on startup, then every 30 seconds.
+ */
+int meter_poll_frame(unsigned char *out, int max_len)
+{
+        static const struct {
+                unsigned char ep;
+                unsigned int ds;
+        } steps[] = {
+                { 1, 0x030000 },        /* Gas */
+                { 4, 0x110000 },        /* import_t2 / v2 export_t2 */
+                { 5, 0x110000 },        /* export_t2 / v2 import_t1 */
+                { 6, 0x110000 },        /* import_t1 / v2 export_t1 */
+                { 7, 0x110000 },        /* export_t1 */
+        };
+        static int step = 0;
+        static int node_idx = 0;
+        static time_t last_poll = 0;
+        static time_t cycle_done = 0;
+        static unsigned char callback_id = 0x40;
+        time_t now = time(NULL);
+        unsigned char node, ep, sum = 0xff;
+        unsigned int ds;
+
+        if (nenabled <= 0 || max_len < 20)
+                return 0;
+        if (cycle_done && now - cycle_done < 30)
+                return 0;
+        if (now == last_poll)
+                return 0;
+
+        last_poll = now;
+        cycle_done = 0;
+        if (node_idx >= nenabled)
+                node_idx = 0;
+        node = (unsigned char)enabled[node_idx];
+        ep = steps[step].ep;
+        ds = steps[step].ds;
+
+        step++;
+        if (step >= (int)(sizeof(steps) / sizeof(steps[0]))) {
+                step = 0;
+                node_idx++;
+                if (node_idx >= nenabled) {
+                        node_idx = 0;
+                        cycle_done = now;
+                }
+        }
+        callback_id = (callback_id >= 0xfe) ? 0x40 : callback_id + 1;
+
+        /* SOF LEN REQ FUNC_SEND_DATA node 9 MultiChannel(60 0d 00 ep) 3d 0c ds[3] txOpt cbId CS */
+        out[0] = 0x01;
+        out[1] = 16;
+        out[2] = 0x00;
+        out[3] = 0x13;
+        out[4] = node;
+        out[5] = 9;
+        out[6] = 0x60;
+        out[7] = 0x0d;
+        out[8] = 0x00;
+        out[9] = ep;
+        out[10] = 0x3d;
+        out[11] = 0x0c;
+        out[12] = (ds >> 16) & 0xff;
+        out[13] = (ds >> 8) & 0xff;
+        out[14] = ds & 0xff;
+        out[15] = 0x25;
+        out[16] = callback_id;
+        for (int i = 1; i <= 16; i++)
+                sum ^= out[i];
+        out[17] = sum;
+        return 18;
 }
 
 /* config/zwave.conf "meters=5 17": the adapters whose readings are used */
 void meter_reload(void)
 {
-	struct stat sb;
-	char line[160];
-	FILE *f;
+        struct stat sb;
+        char line[160];
+        FILE *f;
 
-	if (stat(CONF, &sb))
-		sb.st_mtime = 0;
-	if (sb.st_mtime == conf_mtime)
-		return;
-	conf_mtime = sb.st_mtime;
-	nenabled = 0;
-	f = fopen(CONF, "r");
-	while (f && fgets(line, sizeof(line), f)) {
-		char *p = line;
+        if (stat(CONF, &sb))
+                sb.st_mtime = 0;
+        if (sb.st_mtime == conf_mtime)
+                return;
+        conf_mtime = sb.st_mtime;
+        nenabled = 0;
+        f = fopen(CONF, "r");
+        while (f && fgets(line, sizeof(line), f)) {
+                char *p = line;
 
-		if (strncmp(line, "meters=", 7))
-			continue;
-		p += 7;
-		while (*p && nenabled < MAX_NODES) {
-			char *end;
-			long n = strtol(p, &end, 10);
+                if (strncmp(line, "meters=", 7))
+                        continue;
+                p += 7;
+                while (*p && nenabled < MAX_NODES) {
+                        char *end;
+                        long n = strtol(p, &end, 10);
 
-			if (end == p) {
-				p++;
-				continue;
-			}
-			if (n > 0 && n < 233)
-				enabled[nenabled++] = (int)n;
-			p = end;
-		}
-	}
-	if (f)
-		fclose(f);
-	/* readings of an adapter turned off are no longer ReToon's */
-	for (int i = 0; i < nvalues; )
-		if (!is_enabled(values[i].node))
-			values[i] = values[--nvalues];
-		else
-			i++;
-	meter_write();
+                        if (end == p) {
+                                p++;
+                                continue;
+                        }
+                        if (n > 0 && n < 233)
+                                enabled[nenabled++] = (int)n;
+                        p = end;
+                }
+        }
+        if (f)
+                fclose(f);
+        /* readings of an adapter turned off are no longer ReToon's */
+        for (int i = 0; i < nvalues; )
+                if (!is_enabled(values[i].node))
+                        values[i] = values[--nvalues];
+                else
+                        i++;
+        meter_write();
 }
 
 static void write_file(const char *name, const char *text)
 {
-	bus_put(name, text);
+        bus_put(name, text);
 }
 
 void meter_write(void)
 {
-	char buf[MAX_VALUES * 56 + 64];
-	size_t n = 0;
+        char buf[MAX_VALUES * 56 + 64];
+        size_t n = 0;
 
-	buf[0] = 0;
-	for (int i = 0; i < nvalues && n < sizeof(buf); i++)
-		n += snprintf(buf + n, sizeof(buf) - n, "n%d_%s=%s\n", values[i].node,
-			      values[i].what, values[i].text);
-	write_file(VALUES, buf);
+        buf[0] = 0;
+        for (int i = 0; i < nvalues && n < sizeof(buf); i++)
+                n += snprintf(buf + n, sizeof(buf) - n, "n%d_%s=%s\n", values[i].node,
+                              values[i].what, values[i].text);
+        write_file(VALUES, buf);
 }
 
 static void saw_node(int node)
 {
-	char buf[16 * MAX_NODES + 16];
-	size_t n;
+        char buf[16 * MAX_NODES + 16];
+        size_t n;
 
-	for (int i = 0; i < nfound; i++)
-		if (found[i] == node)
-			return;
-	if (nfound == MAX_NODES)
-		return;
-	found[nfound++] = node;
-	n = snprintf(buf, sizeof(buf), "found=");
-	for (int i = 0; i < nfound; i++)
-		n += snprintf(buf + n, sizeof(buf) - n, "%s%d", i ? " " : "", found[i]);
-	snprintf(buf + n, sizeof(buf) - n, "\n");
-	write_file(FOUND, buf);
-	fprintf(stderr, "toon-zwaved: meter adapter at node %d\n", node);
+        for (int i = 0; i < nfound; i++)
+                if (found[i] == node)
+                        return;
+        if (nfound == MAX_NODES)
+                return;
+        found[nfound++] = node;
+        n = snprintf(buf, sizeof(buf), "found=");
+        for (int i = 0; i < nfound; i++)
+                n += snprintf(buf + n, sizeof(buf) - n, "%s%d", i ? " " : "", found[i]);
+        snprintf(buf + n, sizeof(buf) - n, "\n");
+        write_file(FOUND, buf);
+        fprintf(stderr, "toon-zwaved: meter adapter at node %d\n", node);
 }
 
 static double now_s(void)
 {
-	struct timespec ts;
+        struct timespec ts;
 
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ts.tv_sec + ts.tv_nsec / 1e9;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
 /* the most a total can rise per hour: electricity 30 kW (more than a house
    on 3 x 40 A), gas 10 m3/h, water 6 m3/h; others as electricity */
 static double max_per_hour(const char *what)
 {
-	if (!strcmp(what, "gas"))
-		return 10;
-	if (!strcmp(what, "water"))
-		return 6;
-	return 30;
+        if (!strcmp(what, "gas"))
+                return 10;
+        if (!strcmp(what, "water"))
+                return 6;
+        return 30;
 }
 
 static int can_follow(const char *what, double from, double to, double secs)
 {
-	return to >= from && to - from <= max_per_hour(what) * secs / 3600 + 0.1;
+        return to >= from && to - from <= max_per_hour(what) * secs / 3600 + 0.1;
 }
 
 static void log_report(const char *why, int node, const char *what, double v,
-		       const struct value *x, const unsigned char *p, int len)
+                       const struct value *x, const unsigned char *p, int len)
 {
-	char hex[3 * 64 + 1];
-	int n = 0;
+        char hex[3 * 64 + 1];
+        int n = 0;
 
-	for (int i = 0; i < len && i < 64; i++)
-		n += snprintf(hex + n, sizeof(hex) - n, "%02x", p[i]);
-	fprintf(stderr, "toon-zwaved: node %d %s %s %.3f (last %.3f); report %s\n",
-		node, what, why, v, x->ok, hex);
+        for (int i = 0; i < len && i < 64; i++)
+                n += snprintf(hex + n, sizeof(hex) - n, "%02x", p[i]);
+        fprintf(stderr, "toon-zwaved: node %d %s %s %.3f (last %.3f); report %s\n",
+                node, what, why, v, x->ok, hex);
 }
 
 /* a total: may v be published? (see the top of this file) */
 static int accept_total(struct value *x, double v, const unsigned char *p, int len)
 {
-	double now = now_s();
+        double now = now_s();
 
-	if (!x->have || can_follow(x->what, x->ok, v, now - x->t_ok))
-		goto accept;
-	/* a little lower: the last one was a bit high; wait for the meter */
-	if (v < x->ok && v >= x->ok * 0.9) {
-		x->npend = 0;
-		return 0;
-	}
-	if (x->npend && can_follow(x->what, x->pend, v, now - x->t_pend))
-		x->npend++;
-	else
-		x->npend = 1;
-	x->pend = v;
-	x->t_pend = now;
-	if (x->npend >= 3) {
-		log_report("accepted after 3 readings", x->node, x->what, v, x, p, len);
-		goto accept;
-	}
-	log_report("held back", x->node, x->what, v, x, p, len);
-	return 0;
+        if (!x->have || can_follow(x->what, x->ok, v, now - x->t_ok))
+                goto accept;
+        /* a little lower: the last one was a bit high; wait for the meter */
+        if (v < x->ok && v >= x->ok * 0.9) {
+                x->npend = 0;
+                return 0;
+        }
+        if (x->npend && can_follow(x->what, x->pend, v, now - x->t_pend))
+                x->npend++;
+        else
+                x->npend = 1;
+        x->pend = v;
+        x->t_pend = now;
+        if (x->npend >= 3) {
+                log_report("accepted after 3 readings", x->node, x->what, v, x, p, len);
+                goto accept;
+        }
+        log_report("held back", x->node, x->what, v, x, p, len);
+        return 0;
 accept:
-	x->have = 1;
-	x->ok = v;
-	x->t_ok = now;
-	x->npend = 0;
-	return 1;
+        x->have = 1;
+        x->ok = v;
+        x->t_ok = now;
+        x->npend = 0;
+        return 1;
 }
 
 static void set_value(int node, const char *what, double v, int decimals,
-		      int total, const unsigned char *p, int len)
+                      int total, const unsigned char *p, int len)
 {
-	struct value *x = NULL;
+        struct value *x = NULL;
 
-	for (int i = 0; i < nvalues; i++)
-		if (values[i].node == node && !strcmp(values[i].what, what))
-			x = &values[i];
-	if (!x) {
-		if (nvalues == MAX_VALUES)
-			return;
-		x = &values[nvalues++];
-		memset(x, 0, sizeof(*x));
-		x->node = node;
-		snprintf(x->what, sizeof(x->what), "%s", what);
-	}
-	if (total && !accept_total(x, v, p, len))
-		return;
-	snprintf(x->text, sizeof(x->text), "%.*f", decimals, v);
+        for (int i = 0; i < nvalues; i++)
+                if (values[i].node == node && !strcmp(values[i].what, what))
+                        x = &values[i];
+        if (!x) {
+                if (nvalues == MAX_VALUES)
+                        return;
+                x = &values[nvalues++];
+                memset(x, 0, sizeof(*x));
+                x->node = node;
+                snprintf(x->what, sizeof(x->what), "%s", what);
+        }
+        if (total && !accept_total(x, v, p, len))
+                return;
+        snprintf(x->text, sizeof(x->text), "%.*f", decimals, v);
 }
 
 /*
@@ -252,157 +333,157 @@ static void set_value(int node, const char *what, double v, int decimals,
  */
 static const char *endpoint_name(int ep, int rate)
 {
-	static const char *const quby[] = { NULL, "gas", "pulse_import", "pulse_export",
-		"import_t2", "export_t2", "import_t1", "export_t1", "heat", "water" };
-	static char other[8];
+        static const char *const quby[] = { NULL, "gas", "pulse_import", "pulse_export",
+                "import_t2", "export_t2", "import_t1", "export_t1", "heat", "water" };
+        static char other[8];
 
-	if (rate == 1 && (ep == 3 || ep == 5))		/* v2: in */
-		return ep == 3 ? "import_t2" : "import_t1";
-	if (rate == 2 && (ep == 4 || ep == 6))		/* v2: out */
-		return ep == 4 ? "export_t2" : "export_t1";
-	if (ep >= 1 && ep <= 9)
-		return quby[ep];
-	snprintf(other, sizeof(other), "ep%d", ep);
-	return other;
+        if (rate == 1 && (ep == 3 || ep == 5))          /* v2: in */
+                return ep == 3 ? "import_t2" : "import_t1";
+        if (rate == 2 && (ep == 4 || ep == 6))          /* v2: out */
+                return ep == 4 ? "export_t2" : "export_t1";
+        if (ep >= 1 && ep <= 9)
+                return quby[ep];
+        snprintf(other, sizeof(other), "ep%d", ep);
+        return other;
 }
 
 /* a Current Data Report (after 0x3D 0x0D) from node, endpoint ep */
 static void current_data(int node, int ep, const unsigned char *p, int len)
 {
-	unsigned int datasets;
-	int off = 12, changed = 0;
-	const char *base;
+        unsigned int datasets;
+        int off = 12, changed = 0;
+        const char *base;
 
-	if (len < 12)
-		return;
-	base = endpoint_name(ep, p[1] & 3);	/* rate type: 1 in, 2 out */
-	datasets = (unsigned)p[2] << 16 | (unsigned)p[3] << 8 | p[4];
-	for (int ds = 0; ds < 24; ds++) {
-		int precision, scale;
-		unsigned long raw;
-		double v;
-		char what[24];
+        if (len < 12)
+                return;
+        base = endpoint_name(ep, p[1] & 3);     /* rate type: 1 in, 2 out */
+        datasets = (unsigned)p[2] << 16 | (unsigned)p[3] << 8 | p[4];
+        for (int ds = 0; ds < 24; ds++) {
+                int precision, scale;
+                unsigned long raw;
+                double v;
+                char what[24];
 
-		if (!(datasets & (1u << ds)))
-			continue;
-		if (off + 5 > len)
-			return;
-		precision = p[off] >> 5;
-		scale = p[off] & 0x1f;
-		raw = (unsigned long)p[off + 1] << 24 | (unsigned long)p[off + 2] << 16 |
-		      (unsigned long)p[off + 3] << 8 | p[off + 4];
-		off += 5;
-		v = (double)raw;
-		for (int i = 0; i < precision; i++)
-			v /= 10;
-		/* the total (kWh, m3) under the endpoint's name; the other
-		   dataset is the current value: power (kW) or flow (m3/h) */
-		if (scale == 0)
-			snprintf(what, sizeof(what), "%s", base);
-		else if (scale == 7)
-			snprintf(what, sizeof(what), "%s_power", base);
-		else if (scale == 8 && (ep == 1 || ep == 9))
-			snprintf(what, sizeof(what), "%s_flow", base);
-		else
-			snprintf(what, sizeof(what), "%s_s%d", base, scale);
-		set_value(node, what, v, precision, scale == 0, p, len);
-		changed = 1;
-	}
-	if (changed)
-		meter_write();
+                if (!(datasets & (1u << ds)))
+                        continue;
+                if (off + 5 > len)
+                        return;
+                precision = p[off] >> 5;
+                scale = p[off] & 0x1f;
+                raw = (unsigned long)p[off + 1] << 24 | (unsigned long)p[off + 2] << 16 |
+                      (unsigned long)p[off + 3] << 8 | p[off + 4];
+                off += 5;
+                v = (double)raw;
+                for (int i = 0; i < precision; i++)
+                        v /= 10;
+                /* the total (kWh, m3) under the endpoint's name; the other
+                   dataset is the current value: power (kW) or flow (m3/h) */
+                if (scale == 0)
+                        snprintf(what, sizeof(what), "%s", base);
+                else if (scale == 7)
+                        snprintf(what, sizeof(what), "%s_power", base);
+                else if (scale == 8 && (ep == 1 || ep == 9))
+                        snprintf(what, sizeof(what), "%s_flow", base);
+                else
+                        snprintf(what, sizeof(what), "%s_s%d", base, scale);
+                set_value(node, what, v, precision, scale == 0, p, len);
+                changed = 1;
+        }
+        if (changed)
+                meter_write();
 }
 
 /* CRC-16 encapsulation: CRC-CCITT from 0x1D0F over 56 01 and the command */
 static int crc_ok(const unsigned char *c, int len)
 {
-	unsigned int crc = 0x1d0f;
+        unsigned int crc = 0x1d0f;
 
-	for (int i = 0; i < len - 2; i++)
-		for (int bit = 0x80; bit; bit >>= 1) {
-			int x = !!(c[i] & bit) != !!(crc & 0x8000);
+        for (int i = 0; i < len - 2; i++)
+                for (int bit = 0x80; bit; bit >>= 1) {
+                        int x = !!(c[i] & bit) != !!(crc & 0x8000);
 
-			crc = (crc << 1) & 0xffff;
-			if (x)
-				crc ^= 0x1021;
-		}
-	return crc == ((unsigned)c[len - 2] << 8 | c[len - 1]);
+                        crc = (crc << 1) & 0xffff;
+                        if (x)
+                                crc ^= 0x1021;
+                }
+        return crc == ((unsigned)c[len - 2] << 8 | c[len - 1]);
 }
 
 /* a command from a node: unpacked from CRC-16 and Multi Channel */
 static void command(int node, const unsigned char *c, int len)
 {
-	int ep = 0;
+        int ep = 0;
 
-	for (int depth = 0; depth < 3 && len >= 2; depth++) {
-		if (c[0] == 0x56 && c[1] == 0x01 && len > 4) {	/* CRC-16 encapsulation */
-			if (!crc_ok(c, len)) {
-				fprintf(stderr, "toon-zwaved: node %d: bad CRC-16, report dropped\n", node);
-				return;
-			}
-			c += 2;
-			len -= 4;
-		} else if (c[0] == 0x60 && c[1] == 0x0d && len > 4) {	/* Multi Channel */
-			ep = c[2] & 0x7f;
-			c += 4;
-			len -= 4;
-		} else {
-			break;
-		}
-	}
-	if (len < 2 || c[0] != 0x3d)
-		return;
-	saw_node(node);
-	if (c[1] == 0x0d && is_enabled(node))
-		current_data(node, ep, c + 2, len - 2);
+        for (int depth = 0; depth < 3 && len >= 2; depth++) {
+                if (c[0] == 0x56 && c[1] == 0x01 && len > 4) {  /* CRC-16 encapsulation */
+                        if (!crc_ok(c, len)) {
+                                fprintf(stderr, "toon-zwaved: node %d: bad CRC-16, report dropped\n", node);
+                                return;
+                        }
+                        c += 2;
+                        len -= 4;
+                } else if (c[0] == 0x60 && c[1] == 0x0d && len > 4) {   /* Multi Channel */
+                        ep = c[2] & 0x7f;
+                        c += 4;
+                        len -= 4;
+                } else {
+                        break;
+                }
+        }
+        if (len < 2 || c[0] != 0x3d)
+                return;
+        saw_node(node);
+        if (c[1] == 0x0d && is_enabled(node))
+                current_data(node, ep, c + 2, len - 2);
 }
 
 /* one Serial API frame from the chip: SOF LEN TYPE FUNC DATA... CHECKSUM */
 static void frame(const unsigned char *f, int n)
 {
-	unsigned char sum = 0xff;
-	const unsigned char *d = f + 4;
-	int dl = n - 5;
+        unsigned char sum = 0xff;
+        const unsigned char *d = f + 4;
+        int dl = n - 5;
 
-	for (int i = 1; i < n - 1; i++)
-		sum ^= f[i];
-	if (sum != f[n - 1] || f[2] != 0x00)	/* only requests */
-		return;
-	if (f[3] == 0x04 && dl >= 3 && 3 + d[2] <= dl)	/* ApplicationCommandHandler */
-		command(d[1], d + 3, d[2]);
-	else if (f[3] == 0xa8 && dl >= 4 && 4 + d[3] <= dl)	/* the bridge variant */
-		command(d[2], d + 4, d[3]);
+        for (int i = 1; i < n - 1; i++)
+                sum ^= f[i];
+        if (sum != f[n - 1] || f[2] != 0x00)    /* only requests */
+                return;
+        if (f[3] == 0x04 && dl >= 3 && 3 + d[2] <= dl)  /* ApplicationCommandHandler */
+                command(d[1], d + 3, d[2]);
+        else if (f[3] == 0xa8 && dl >= 4 && 4 + d[3] <= dl)     /* the bridge variant */
+                command(d[2], d + 4, d[3]);
 }
 
 /* the chip's bytes as they pass; returns how many complete frames ended */
 int meter_feed(const unsigned char *buf, int n)
 {
-	static unsigned char f[260];	/* LEN up to 255, plus SOF and LEN */
-	static int have, want;
-	int frames = 0;
+        static unsigned char f[260];    /* LEN up to 255, plus SOF and LEN */
+        static int have, want;
+        int frames = 0;
 
-	for (int i = 0; i < n; i++) {
-		unsigned char b = buf[i];
+        for (int i = 0; i < n; i++) {
+                unsigned char b = buf[i];
 
-		if (!have) {
-			if (b != 0x01)	/* ACK, NAK, CAN or noise */
-				continue;
-			f[have++] = b;
-			want = 0;
-		} else if (have == 1) {
-			if (b < 3) {
-				have = 0;
-				continue;
-			}
-			f[have++] = b;
-			want = b + 2;
-		} else {
-			f[have++] = b;
-			if (have == want) {
-				frame(f, have);
-				frames++;
-				have = 0;
-			}
-		}
-	}
-	return frames;
+                if (!have) {
+                        if (b != 0x01)  /* ACK, NAK, CAN or noise */
+                                continue;
+                        f[have++] = b;
+                        want = 0;
+                } else if (have == 1) {
+                        if (b < 3) {
+                                have = 0;
+                                continue;
+                        }
+                        f[have++] = b;
+                        want = b + 2;
+                } else {
+                        f[have++] = b;
+                        if (have == want) {
+                                frame(f, have);
+                                frames++;
+                                have = 0;
+                        }
+                }
+        }
+        return frames;
 }
