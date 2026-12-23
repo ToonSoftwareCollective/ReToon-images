@@ -2432,8 +2432,12 @@ static long part_length(const char *h, size_t n)
 				;
 			if (i >= n || !isdigit((unsigned char)h[i]))
 				return -1;
-			for (; i < n && isdigit((unsigned char)h[i]); i++)
+			for (; i < n && isdigit((unsigned char)h[i]); i++) {
+				/* A frame larger than the receive limit cannot be used. */
+				if (v > (STREAM_MAX - (h[i] - '0')) / 10)
+					return STREAM_MAX + 1L;
 				v = v * 10 + (h[i] - '0');
+			}
 			return v;
 		}
 	}
