@@ -790,6 +790,7 @@ int main(int argc, char **argv)
 	signal(SIGTERM, on_signal);
 	signal(SIGINT, on_signal);
 	signal(SIGPIPE, SIG_IGN);
+	diagnostics_start();
 	mkdir("/run/toon", 0755);
 	lang_load();
 

@@ -1158,7 +1158,7 @@ async function showImport(board) {
 
 // Until the Toon has sent its settings, the fields say so and cannot be
 // used: the grey example values looked like the real ones.
-const loading = [...document.querySelectorAll(['#f-ha', '#f-mqtt', '#f-broker', '#f-ui', '#f-off', '#f-theme', '#f-home', '#f-name', '#f-ntp', '#f-boot', '#f-web', '#f-zwave', '#f-esphome', '#f-radio', '#f-sound']
+const loading = [...document.querySelectorAll(['#f-ha', '#f-mqtt', '#f-broker', '#f-ui', '#f-off', '#f-theme', '#f-home', '#f-name', '#f-ntp', '#f-logging', '#f-boot', '#f-web', '#f-zwave', '#f-esphome', '#f-radio', '#f-sound']
   .map(f => `${f} input, ${f} select, ${f} textarea, ${f} button`).join())].filter(f => !f.disabled);
 for (const f of loading) {
   f.disabled = true;
@@ -1212,6 +1212,10 @@ async function loadSettings() {
   nm.value = s.own_hostname || '';
   nm.placeholder = s.default_hostname;
   $('#f-ntp').server.value = s.ntp_server || '';
+  const log = $('#f-logging');
+  log.mode.value = s.log_mode || 'off'; log.host.value = s.log_host || ''; log.port.value = s.log_port || '514';
+  $('#diagnostics-log').hidden = s.log_mode !== 'local';
+  loggingFields();
   $('#f-boot').autoboot.checked = s.autoboot === '1';
   $('#rootpw-state').textContent = s.root_pw_own ? 'You have set your own password.' : 'The password is still the standard one, "toon".';
   const web = $('#f-web');
@@ -1469,6 +1473,17 @@ $('#f-broker').onsubmit = async ev => {
   const f = ev.target, o = { lan: f.lan.checked ? '1' : '0', username: f.username.value.trim() };
   if (f.password.value) o.password = f.password.value; else o.keep_password = 1;
   try { await api('settings/broker', lines(o)); f.password.value = ''; say('Saved', 'ok'); setTimeout(loadSettings, 2500); } catch (e) { fail(e); }
+};
+function loggingFields() {
+  const remote = $('#f-logging').mode.value === 'remote';
+  document.querySelectorAll('#f-logging [data-log-remote]').forEach(label => { label.hidden = !remote; });
+}
+$('#f-logging').mode.onchange = loggingFields;
+$('#f-logging').onsubmit = async ev => {
+  ev.preventDefault(); const f = ev.target;
+  try { await api('settings/logging', lines({ mode: f.mode.value, host: f.host.value.trim(), port: f.port.value }));
+    say('Saved. Diagnostics updated; the screen restarts.', 'ok'); setTimeout(loadSettings, 2500);
+  } catch (e) { fail(e); }
 };
 $('#f-ntp').onsubmit = async ev => {
   ev.preventDefault();
@@ -2650,7 +2665,7 @@ async function loadConnStatus() {
 }
 
 /* a Save button lights up only when its form has changes */
-const ARMED = ['#f-ui', '#f-off', '#f-theme', '#f-home', '#f-mqtt', '#f-broker', '#f-zwave', '#f-esphome', '#f-radio', '#f-boot', '#f-name', '#f-ntp', '#f-sound', '#f-web'];
+const ARMED = ['#f-ui', '#f-off', '#f-theme', '#f-home', '#f-mqtt', '#f-broker', '#f-zwave', '#f-esphome', '#f-radio', '#f-boot', '#f-name', '#f-ntp', '#f-logging', '#f-sound', '#f-web'];
 let lastForm = null;
 function armForms() {
   for (const id of ARMED) {

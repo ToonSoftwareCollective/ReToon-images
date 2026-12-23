@@ -247,6 +247,7 @@ case "$REQUEST_METHOD $PATH_INFO" in
 {"hostname":"$(esc "$(hostname)")","own_hostname":"$(esc "$(head -n 1 $DIR/hostname 2>/dev/null)")",
 "default_hostname":"toon-$(esc "$(val /run/toon/id id)")",
 "ntp_server":"$(esc "$(val $DIR/ntp.conf server)")",
+"log_mode":"$(esc "$(val $DIR/logging.conf mode)")","log_host":"$(esc "$(val $DIR/logging.conf host)")","log_port":"$(esc "$(val $DIR/logging.conf port)")",
 "autoboot":"$([ -e $DIR/autoboot ] && echo 1 || echo 0)",
 "root_pw_own":$([ -s $DIR/root.hash ] && echo 1 || echo 0),
 "zwave_mode":"$(esc "$(val $DIR/zwave.conf mode)")","zwave_allow":"$(esc "$(val $DIR/zwave.conf allow)")",
@@ -563,6 +564,31 @@ JSON
 	 reboot) >/dev/null 2>&1 &
 	exit 0
 	;;
+"POST /settings/logging")
+ tmp=$(mktemp /tmp/toon-logging.XXXXXX) || fail "Cannot read the settings" "500 Internal Server Error"
+ body | tr -d '\r' > "$tmp"
+ mode=$(val "$tmp" mode); host=$(val "$tmp" host); port=$(val "$tmp" port); rm -f "$tmp"
+ case "$mode" in off|local|remote) ;; *) fail "Choose a logging destination" ;; esac
+ port=${port:-514}
+ case "$port" in ''|*[!0-9]*) fail "Use a port from 1 to 65535" ;; esac
+ [ ${#port} -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || fail "Use a port from 1 to 65535"
+ if [ "$mode" = remote ]; then
+  [ ${#host} -le 253 ] && printf '%s\n' "$host" | grep -Eq '^[A-Za-z0-9:][A-Za-z0-9.:-]*$' || fail "Use a syslog hostname or IP address"
+ fi
+ tmp=$(mktemp /tmp/toon-logging.XXXXXX) || fail "Cannot write the settings" "500 Internal Server Error"
+ printf 'mode=%s\nhost=%s\nport=%s\n' "$mode" "$host" "$port" > "$tmp"
+ if ! rw; then rm -f "$tmp"; fail "Cannot write the settings" "500 Internal Server Error"; fi
+ if ! atomic_save "$tmp" "$DIR/logging.conf"; then rm -f "$tmp"; ro; fail "Cannot write the settings" "500 Internal Server Error"; fi
+ rm -f "$tmp"; ro
+ (/etc/init.d/S50toon-ui restart >/dev/null 2>&1 </dev/null &)
+ ok
+ ;;
+"GET /diagnostics/log")
+ [ "$(val $DIR/logging.conf mode)" = local ] && [ -f /tmp/retoon-diagnostics.log ] || fail "No local diagnostics" "404 Not Found"
+ reply "200 OK" "text/plain; charset=utf-8"
+ head -c 262144 /tmp/retoon-diagnostics.log
+ exit 0
+ ;;
 "POST /settings/ntp")
 	server=$(body | tr -d '\r' | sed -n 's/^server=//p' | head -n 1)
 	if [ -n "$server" ]; then

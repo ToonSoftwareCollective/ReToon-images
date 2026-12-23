@@ -15,6 +15,7 @@
 /* a path "retoon:<name>" reads the newest retoon/<name> from the bus */
 #define STATE	"retoon:"
 FILE *state_open(const char *path);
+void diagnostics_start(void);
 
 #define CONFIG_DIR	"/mnt/data/toon-os/config"
 #define DASHBOARD_FILE	CONFIG_DIR "/dashboard.json"

@@ -604,6 +604,16 @@
       </details>
     </form>
 
+    <form id="f-logging" class="card" data-col="1">
+      <h2>Diagnostics</h2>
+      <label>Logging <select name="mode"><option value="off">Off</option><option value="local">Local (temporary)</option><option value="remote">Syslog server (UDP)</option></select></label>
+      <label data-log-remote hidden>Syslog server <input name="host" maxlength="253" autocapitalize="none" spellcheck="false"></label>
+      <label data-log-remote hidden>Syslog port <input name="port" type="number" min="1" max="65535" value="514"></label>
+      <button class="primary" type="submit">Save</button>
+      <a id="diagnostics-log" href="cgi-bin/api/diagnostics/log" download="retoon-diagnostics.txt" hidden>Download local log</a>
+      <p class="hint">Off by default. Local logs use RAM, keep at most two files of 256 KiB and disappear on restart of the Toon. Remote logs use UDP. Diagnostics may contain entity names and app messages; use a trusted destination. Saving restarts the screen.</p>
+    </form>
+
     <form id="f-ntp" class="card" data-col="1">
       <h2>Time synchronisation</h2>
       <label>NTP server <input name="server" maxlength="253" placeholder="pool.ntp.org" autocapitalize="none" spellcheck="false"></label>

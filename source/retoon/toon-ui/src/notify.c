@@ -92,7 +92,7 @@ static const char *const level_icon[] = { "mdi:information", "mdi:alert", "mdi:a
 
 static void sound_done(int status, char *out, void *user)
 {
-	(void)status;
+	if (status) fprintf(stderr, "notification sound failed (exit %d)\n", status);
 	(void)out;
 	(void)user;
 	sound_busy = false;
@@ -162,6 +162,8 @@ void notify_sound(const char *name, int volume)
 	argv[n] = NULL;
 	if (!job_run(argv, sound_done, NULL))
 		sound_busy = true;
+	else
+		fprintf(stderr, "notification sound could not start\n");
 }
 
 /* ---- what happened to a message ------------------------------------------- */

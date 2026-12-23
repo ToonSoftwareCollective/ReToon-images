@@ -11,6 +11,14 @@ try { LANG = localStorage.lang || 'nl'; } catch (e) { /* private window */ }
 document.documentElement.lang = LANG;
 
 const NL = {
+  'Diagnostics': 'Diagnostiek', 'Logging': 'Logging', 'Local (temporary)': 'Lokaal (tijdelijk)',
+  'Syslog server (UDP)': 'Syslog-server (UDP)', 'Syslog server': 'Syslog-server', 'Syslog port': 'Syslog-poort',
+  'Download local log': 'Lokaal log downloaden', 'Choose a logging destination': 'Kies een logbestemming',
+  'Use a port from 1 to 65535': 'Gebruik een poort van 1 tot 65535',
+  'Use a syslog hostname or IP address': 'Gebruik een syslog-hostnaam of IP-adres',
+  'Saved. Diagnostics updated; the screen restarts.': 'Opgeslagen. Diagnostiek bijgewerkt; het scherm herstart.',
+  'Off by default. Local logs use RAM, keep at most two files of 256 KiB and disappear on restart of the Toon. Remote logs use UDP. Diagnostics may contain entity names and app messages; use a trusted destination. Saving restarts the screen.': 'Standaard uit. Lokale logs gebruiken RAM, bewaren maximaal twee bestanden van 256 KiB en verdwijnen na herstart van de Toon. Externe logs gebruiken UDP. Diagnostiek kan entiteitsnamen en appberichten bevatten; gebruik een vertrouwde bestemming. Opslaan herstart het scherm.',
+
   'Time synchronisation': 'Tijdsynchronisatie', 'NTP server': 'NTP-server',
   'A hostname or IP address. Leave empty to use pool.ntp.org. Saving restarts time synchronisation.': 'Een hostnaam of IP-adres. Laat leeg om pool.ntp.org te gebruiken. Opslaan herstart de tijdsynchronisatie.',
   'Saved. Time synchronisation restarted.': 'Opgeslagen. Tijdsynchronisatie herstart.',
