@@ -9,6 +9,12 @@
  *   x = primary - 0.49 * compensation
  *   estimate = 0.02199902 x^2 + 1.62213512 x + 1.80295257
  *
+ * That fit is for a dimmed screen (10 %). A bright one warms the primary
+ * sensor more than the pair shows: measured at 100 % for 2.5 hours +2.06
+ * degrees. It comes and goes through the panel and then the housing: two
+ * time constants in a row, 420 and 180 s. So the backlight above 10 %,
+ * smoothed with those, is taken off as well.
+ *
  * Relative humidity is then restated for the estimated temperature. Readings
  * are smoothed over a few samples. Light comes from the
  * LTR303. Some Toon 2 versions have an HTS221 (0x5f) in place of an ENS210
@@ -431,6 +437,34 @@ static void heat_keep(const struct heat *h)
 	rename(STATE_RUN ".tmp", STATE_RUN);
 }
 
+/* Toon 2: what a screen brighter than the dimmed 10 % adds to the estimate */
+#define T2_BRIGHT_BASE	0.10
+#define T2_K_BRIGHT	2.29	/* degrees at 100 %, per unit above the base */
+static const struct tcorr corr_toon2 = { .name = "toon2", .tau_on = 180, .tau_bright = 420 };	/* tau_on: the second step */
+
+static double toon2_screen_warmth(double *kept)
+{
+	static struct heat h;
+	static double t_last = -1;
+	struct timespec ts;
+	double now, bright, on, dt;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	now = ts.tv_sec + ts.tv_nsec / 1e9;
+	screen_state(&bright, &on);
+	if (t_last < 0) {
+		heat_load(&h, &corr_toon2);
+	} else {
+		dt = now - t_last;
+		h.bright += dt / (dt + corr_toon2.tau_bright) * (bright - h.bright);
+		h.on += dt / (dt + corr_toon2.tau_on) * (h.bright - h.on);
+	}
+	t_last = now;
+	heat_keep(&h);		/* on: the backlight after both steps */
+	*kept = h.on;
+	return T2_K_BRIGHT * fmax(0, h.on - T2_BRIGHT_BASE);
+}
+
 int main(void)
 {
 	double t_avg = 0, h_avg = 0;
@@ -470,8 +504,13 @@ int main(void)
 			    !read_chan(cdir, "temp", &tc)) {
 				double x = tp / 1000.0 - 0.49 * (tc / 1000.0);
 
+				double warm, bright;
+
 				est = 0.02199902 * x * x + 1.62213512 * x + 1.80295257;
-				fprintf(f, "compensation=%.2f\n", tc / 1000.0);
+				warm = toon2_screen_warmth(&bright);
+				est -= warm;
+				fprintf(f, "compensation=%.2f\nbacklight=%.3f\nscreen_warmth=%.2f\n",
+					tc / 1000.0, bright, warm);
 			}
 			if (!read_chan(pdir, "humidityrelative", &hp)) {
 				hum = hp / 1000.0 * vapour_pressure(tp / 1000.0) /

@@ -2160,16 +2160,17 @@ function cmpVersion(a, b) {
 }
 
 /* install, update or remove an app from the catalogue; the screen restarts */
-function appAction(what, id, name, button) {
+function appAction(what, id, name, button, program) {
   return async ev => {
     ev.preventDefault();
+    if (what === 'install' && program && !confirm(T`${name} installs a program that runs directly on this Toon, next to ReToon. Continue?`)) return;
     if (what === 'remove' && !confirm(T`Remove ${name} and its settings?`)) return;
     button.disabled = true;
     button.textContent = { install: 'Installing…', update: 'Updating…', remove: 'Removing…' }[what];
     try {
       await api(`apps/${id}/${what === 'remove' ? 'remove' : 'install'}`, '');
       say({ install: T`${name} is installed`, update: T`${name} is updated`, remove: T`${name} is removed` }[what] +
-        '. The screen restarts.', 'ok');
+        T('. The screen restarts.'), 'ok');
     } catch (e) { fail(e); }
     drawApps().catch(fail);
   };
@@ -2485,13 +2486,14 @@ async function drawApps() {
   $('#catalogue').replaceChildren(hint ? el('p', { className: 'hint', textContent: hint }) : '', ...more.map(c => {
     const b = el('button', { className: 'primary', type: 'button', textContent: 'Install' });
     if (c.api > level) Object.assign(b, { disabled: true, textContent: 'Needs a newer ReToon' });
-    else b.onclick = appAction('install', c.id, c.name, b);
+    else b.onclick = appAction('install', c.id, c.name, b, c.program);
     return el('div', { className: 'card' },
       el('h2', { textContent: `${c.name} ` }, el('small', { textContent: c.version })),
       el('p', { className: 'hint', textContent: c.description }),
       el('p', { className: 'hint', textContent: T`By ${c.author}` }),
       appServices(c.services),
       appCameras(c.cameras),
+      c.program ? el('p', { className: 'hint', textContent: T`Installs a program of its own on the Toon (${(c.program / 1e6).toFixed(1)} MB)` }) : '',
       b);
   }));
 }

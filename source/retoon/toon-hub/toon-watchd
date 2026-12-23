@@ -10,9 +10,17 @@
 # The first time at once, then with a pause that doubles from 30 seconds to
 # 10 minutes while it keeps stopping; after 10 minutes of running the count
 # starts over. Each restart is in the system log (/var/log/messages).
+#
+# A program that takes over the screen (a game, another user interface) stops
+# toon-ui itself, so that has no pid file. It writes "<its pid> <its name in
+# /proc/<pid>/comm>" to /run/toon/screen-owner first, and removes that again
+# when it starts toon-ui at its end. When such a program is gone without doing
+# so (a crash), toon-ui is started here.
+#
 # No forks in a round where all is well: a Toon 1 is slow.
 RUN=${WATCH_RUN:-/var/run}
 INIT=${WATCH_INIT:-/etc/init.d}
+OWNER=${WATCH_OWNER:-/run/toon/screen-owner}
 EVERY=10	# seconds between two rounds
 QUIET=600	# seconds of running after which a daemon counts as well again
 MAX=600		# the longest pause before the next try
@@ -34,6 +42,16 @@ gone() {	# name
 	[ "$comm" != "$1" ]
 }
 
+# has the program that took the screen gone, without giving it back?
+abandoned() {
+	[ -f "$OWNER" ] && [ ! -f "$RUN/toon-ui.pid" ] || return 1
+	pid= name=
+	read -r pid name < "$OWNER" 2>/dev/null
+	comm=
+	[ -n "$pid" ] && [ -r "/proc/$pid/comm" ] && read -r comm < "/proc/$pid/comm" 2>/dev/null
+	[ -z "$comm" ] || [ "$comm" != "$name" ]
+}
+
 again() {	# name, init script
 	logger -t toon-watchd "$1 stopped, starting it again"
 	case "$1" in
@@ -53,6 +71,15 @@ again() {	# name, init script
 
 while :; do
 	sleep $EVERY
+	if abandoned; then
+		was=$pid
+		sleep 3
+		if abandoned && [ "$pid" = "$was" ]; then
+			logger -t toon-watchd "${name:-the program} that had the screen is gone, starting toon-ui"
+			rm -f "$OWNER"
+			"$INIT/S50toon-ui" start </dev/null >/dev/null 2>&1
+		fi
+	fi
 	for d in $LIST; do
 		name=${d%%=*} script=${d#*=} v=
 		gone "$name" || continue

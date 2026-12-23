@@ -141,6 +141,10 @@ mount -o remount,rw /mnt/data || fail "Cannot write to the data partition."
 rw=1
 # what an update left that a power cut ended counts as used: first remove it
 rm -rf $DL
+# Toon 1: the kernel runs from its flash partition; the file here is only its
+# copy. A new one comes anyway: without the old one first there is 2.4 MB more
+# room (the old system stays until the restart, it is in use)
+case " $missing " in *" uImage-toon1-flash "*) rm -f $OS/uImage-toon1-flash ;; esac
 sync
 free=$(df -k /mnt/data | tail -n 1 | awk '{print $4}')
 [ "$free" -gt $NEED ] || fail "Not enough room on the data partition."

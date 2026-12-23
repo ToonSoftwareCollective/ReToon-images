@@ -1,0 +1,27 @@
+#!/bin/sh
+# USB keyboards, mice and game pads: load their drivers when they are plugged
+# in (toon-hotplug). Late in the start, so that the many device events of the
+# start itself do not each run a script; what is there by now is done here.
+HOTPLUG=/proc/sys/kernel/hotplug
+
+case "$1" in
+  start)
+	[ -e $HOTPLUG ] || exit 0
+	echo /usr/sbin/toon-hotplug > $HOTPLUG
+	# first the USB side, which makes the HID devices, then those
+	for t in usb hid; do
+		for f in /sys/bus/$t/devices/*/modalias; do
+			[ -f "$f" ] || continue
+			read -r alias < "$f"
+			ACTION=add MODALIAS=$alias /usr/sbin/toon-hotplug
+		done
+	done
+	;;
+  stop)
+	[ -e $HOTPLUG ] && echo "" > $HOTPLUG
+	;;
+  restart)
+	$0 stop; $0 start
+	;;
+esac
+exit 0

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Bluetooth pairings survive a restart (toon-btkeep). Before bluetoothd (S40);
+# at a stop after it, when it has written everything.
+PIDFILE=/var/run/toon-btkeep.pid
+
+case "$1" in
+  start)
+	/usr/bin/toon-btkeep restore
+	start-stop-daemon -S -q -b -m -p $PIDFILE -x /bin/sh -- /usr/bin/toon-btkeep watch
+	;;
+  stop)
+	start-stop-daemon -K -q -p $PIDFILE
+	rm -f $PIDFILE
+	/usr/bin/toon-btkeep save
+	;;
+  restart)
+	$0 stop; $0 start
+	;;
+esac
+exit 0

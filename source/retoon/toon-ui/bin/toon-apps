@@ -9,6 +9,13 @@
 #                             installed app this ReToon can run (settings
 #                             kept); prints "<id> <old> <new> <name>" a line
 #                             for each one updated (toon-autoupdate)
+# An app can point to a package: a program of its own, which runs directly on
+# the Toon. Its file package.txt then has a line per Toon model:
+#   toon1|toon2 <sha256> <bytes> <https address of a .tar.gz>
+# The archive holds one folder with install.sh; that is run with
+# TOON_APP=<id> to install or update, and "install.sh remove" to take it off.
+# It puts its files in /mnt/data/<id>, with install.sh in it, and leaves the
+# app's folder and the screen to us. Only from ToonSoftwareCollective.
 # The screen loads apps when it starts; the web interface restarts it after
 # a change. Errors go to stderr as one line, for the web page.
 SRC=${TOON_APPS_SRC:-https://github.com/ToonSoftwareCollective/ReToon-apps/releases/download/apps}
@@ -22,6 +29,43 @@ fail() { echo "$1" >&2; rm -rf $TMP; [ -n "$rw" ] && ro; exit 1; }
 rw() { mount -o remount,rw /mnt/data && rw=1; }
 # not while toon-update is writing its download there
 ro() { sync; [ -d /run/toon/update.lock ] || mount -o remount,ro /mnt/data 2>/dev/null; rw=; }
+PKG_FROM=https://github.com/ToonSoftwareCollective/
+[ -n "$TOON_APPS_SRC" ] && PKG_FROM=$TOON_APPS_SRC	# trying a catalogue of your own
+pkg_sum() { cat "/mnt/data/$1/.package" 2>/dev/null; }
+run_pkg() {	# app id, install.sh, arguments: its last line is the reason when it fails
+	pid=$1 sh=$2; shift 2
+	TOON_APP=$pid sh "$sh" "$@" > $TMP/pkg.log 2>&1 && return
+	logger -t toon-apps "$pid: $(tail -n 3 $TMP/pkg.log | tr '\n' ' ')"
+	fail "$(sed -n 's/^install\.sh: //p' $TMP/pkg.log | tail -n 1 | grep . || echo "The program of this app could not be installed.")"
+}
+package() {	# app id: install the program its package.txt points to
+	board=toon2
+	grep -q "Toon 1" /proc/device-tree/model 2>/dev/null && board=toon1
+	set -- "$1" $(awk -v b=$board '$1 == b' $TMP/package.txt)
+	[ $# = 5 ] || fail "This app is not for this Toon."
+	psum=$3 psize=$4 purl=$5
+	[ "$(pkg_sum "$1")" = "$psum" ] && return	# this one is there already
+	case "$purl" in "$PKG_FROM"*) ;; *) fail "The app's program is not from a place ReToon trusts." ;; esac
+	[ "$psize" -le 20000000 ] 2>/dev/null || fail "The app's archive is not right."
+	# a Toon 1 has little: with the program on it an update of ReToon must
+	# still fit (toon-update: 14000 kB, of which it frees the old kernel's)
+	[ $board = toon2 ] || [ -f "/mnt/data/$1/install.sh" ] || [ "$(df -k /mnt/data | tail -n 1 | awk '{print $4}')" -gt $((psize / 1024 * 2 + 11700)) ] ||
+		fail "Not enough room: an update of ReToon would no longer fit next to this app."
+	[ "$(df -k /tmp | tail -n 1 | awk '{print $4}')" -gt $((psize / 1024 * 5)) ] || fail "Not enough memory free to unpack the app."
+	curl -fsSL --connect-timeout 20 --max-time 600 --max-filesize "$psize" -o $TMP/pkg.tar.gz "$purl" ||
+		fail "Could not fetch the app. Try again."
+	[ "$(sha256sum $TMP/pkg.tar.gz | cut -d ' ' -f 1)" = "$psum" ] || fail "The app arrived damaged. Try again."
+	gunzip -c $TMP/pkg.tar.gz | tar -tf - > $TMP/plist || fail "The app arrived damaged. Try again."
+	grep -q -e '^/' -e '\.\.' $TMP/plist && fail "The app's archive is not right."
+	mkdir -p $TMP/pkg && gunzip -c $TMP/pkg.tar.gz | tar -xf - -o -C $TMP/pkg || fail "Not enough memory free to unpack the app."
+	rm -f $TMP/pkg.tar.gz
+	set -- "$1" $TMP/pkg/*/install.sh
+	[ $# = 2 ] && [ -f "$2" ] || fail "The app's archive is not right."
+	run_pkg "$1" "$2"
+	rw || fail "Cannot write to the data partition."
+	[ -d "/mnt/data/$1" ] && echo "$psum" > "/mnt/data/$1/.package"
+	ro
+}
 check_id() {
 	case "$1" in ""|-*|*[!a-z0-9-]*) fail "Not an app name: $1" ;; esac
 }
@@ -57,6 +101,10 @@ install)
 	# only plain files inside the app's folder
 	gunzip -c $TMP/app.tar.gz | tar -tf - > $TMP/list || fail "The app arrived damaged. Try again."
 	grep -q -e '^/' -e '\.\.' $TMP/list && fail "The app's archive is not right."
+	if grep -qx 'package\.txt' $TMP/list; then
+		gunzip -c $TMP/app.tar.gz | tar -xf - -O package.txt > $TMP/package.txt
+		package "$id"
+	fi
 	rw || fail "Cannot write to the data partition."
 	rm -rf "$APPS/.$id.new" "$APPS/.$id.old"
 	mkdir -p "$APPS/.$id.new"
@@ -97,6 +145,11 @@ update)
 remove)
 	check_id "$2"
 	[ -d "$APPS/$2" ] || fail "No app \"$2\" is installed."
+	if [ -f "$APPS/$2/package.txt" ] && [ -f "/mnt/data/$2/install.sh" ]; then
+		mkdir -p $TMP
+		run_pkg "$2" "/mnt/data/$2/install.sh" remove
+		rm -rf $TMP
+	fi
 	rw || fail "Cannot write to the data partition."
 	rm -rf "$APPS/$2" "$CONF/$2.json"
 	ro

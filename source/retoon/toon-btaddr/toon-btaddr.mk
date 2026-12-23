@@ -12,10 +12,12 @@ endef
 
 define TOON_BTADDR_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/toon-btaddr $(TARGET_DIR)/usr/bin/toon-btaddr
+	$(INSTALL) -D -m 0755 $(TOON_BTADDR_PKGDIR)/toon-btkeep $(TARGET_DIR)/usr/bin/toon-btkeep
 endef
 
 define TOON_BTADDR_INSTALL_INIT_SYSV
 	$(INSTALL) -D -m 0755 $(TOON_BTADDR_PKGDIR)/S35toon-btaddr $(TARGET_DIR)/etc/init.d/S35toon-btaddr
+	$(INSTALL) -D -m 0755 $(TOON_BTADDR_PKGDIR)/S39toon-btkeep $(TARGET_DIR)/etc/init.d/S39toon-btkeep
 endef
 
 $(eval $(generic-package))

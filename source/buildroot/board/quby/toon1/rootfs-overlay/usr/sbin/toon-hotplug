@@ -1,0 +1,14 @@
+#!/bin/sh
+# The kernel runs this for every device event (/proc/sys/kernel/hotplug, set
+# by S96toon-hotplug): loads the driver of a USB keyboard, mouse or game pad
+# when one is plugged in. Nothing else: WiFi, storage and serial sticks are
+# loaded at the start by S02toon-modules.
+#   ic03             a USB HID interface (keyboard, mouse, most pads)
+#   icFFisc5D/47     Xbox 360 / Xbox One pads, ic58isc42 the first Xbox
+#   hid:             the HID device behind it: hid-generic or its own driver
+[ "$ACTION" = add ] || exit 0
+case "$MODALIAS" in
+usb:*ic03isc*|usb:*icFFisc5Dip*|usb:*icFFisc47ip*|usb:*ic58isc42*|hid:*)
+	exec /sbin/modprobe -q "$MODALIAS" ;;
+esac
+exit 0

@@ -144,6 +144,9 @@
  * entry); the value is a list of objects. And "tile": {"bleed": true}: on a
  * page of its own (one app card that fills a page without the bar, or the
  * dimmed page) the app draws to the edges of the screen, without padding.
+ * Level 20: an app may come with a program of its own (package.txt), which
+ * toon-apps installs with it. The app itself still cannot start programs:
+ * it talks to it over the Toon's own broker.
  */
 #include <ctype.h>
 #include <unistd.h>
@@ -162,7 +165,7 @@
 #include "gif.h"
 #include "ui.h"
 
-#define APPS_API	19
+#define APPS_API	20
 #define APPS_DIR	"/mnt/data/toon-os/apps"
 #define APPS_CONF	CONFIG_DIR "/apps"
 #define MAX_APPS	16

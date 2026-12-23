@@ -1,0 +1,56 @@
+#!/bin/sh
+# Bluetooth pairings on the data partition: bluetoothd keeps them in
+# /var/lib/bluetooth, which is in memory. S39toon-btkeep puts them back before
+# bluetoothd starts; "watch" looks every 20 seconds whether a device was
+# paired or removed and saves that, so a power cut does not lose it.
+#   toon-btkeep restore | save | watch
+# Saved per adapter: its settings, each device with a key (info, attributes)
+# and what bluetoothd remembers of such a device (cache: a keyboard's or
+# pad's service record, without which it cannot connect again). Not the
+# hundreds of other devices bluetoothd has seen.
+LIB=/var/lib/bluetooth
+KEEP=/mnt/data/toon-os/config/bluetooth
+TMP=/run/toon/btkeep
+umask 077
+
+sums() { [ -d "$1" ] && (cd "$1" && find . -type f | sort | xargs -r md5sum); }
+
+save() {
+	[ -d /mnt/data/toon-os/config ] || return
+	rm -rf $TMP; mkdir -p $TMP
+	for info in $LIB/*/*/info; do
+		[ -f "$info" ] || continue
+		grep -qE '^\[(LinkKey|LongTermKey|PeripheralLongTermKey|SlaveLongTermKey)\]' "$info" || continue
+		dev=${info%/info} ; ad=${dev%/*}
+		d=${dev##*/} a=${ad##*/}
+		mkdir -p "$TMP/$a/$d" "$TMP/$a/cache"
+		cp "$ad/settings" "$TMP/$a/" 2>/dev/null
+		cp "$info" "$TMP/$a/$d/"
+		[ -f "$dev/attributes" ] && cp "$dev/attributes" "$TMP/$a/$d/"
+		[ -f "$ad/cache/$d" ] && cp "$ad/cache/$d" "$TMP/$a/cache/"
+	done
+	[ "$(sums $TMP)" = "$(sums $KEEP)" ] && return
+	ro=0
+	grep -q ' /mnt/data [^ ]* ro[,  ]' /proc/mounts && ro=1
+	[ $ro = 0 ] || mount -o remount,rw /mnt/data 2>/dev/null || return
+	rm -rf $KEEP.new
+	# the last one removed: nothing to keep
+	if [ -z "$(sums $TMP)" ]; then rm -rf $KEEP
+	elif cp -r $TMP $KEEP.new && sync; then rm -rf $KEEP; mv $KEEP.new $KEEP
+	else rm -rf $KEEP.new
+	fi
+	sync
+	# not while toon-update is writing its download there
+	[ $ro = 0 ] || [ -d /run/toon/update.lock ] || mount -o remount,ro /mnt/data 2>/dev/null
+}
+
+case "$1" in
+restore)
+	# a power cut between the two moves of save: the new one is complete
+	src=$KEEP; [ -d $src ] || src=$KEEP.new
+	[ -d $src ] || exit 0
+	mkdir -p $LIB && cp -r $src/. $LIB/ && chmod 700 $LIB ;;
+save) save ;;
+watch) while sleep 20; do save; done ;;
+*) echo "usage: $0 restore | save | watch" >&2; exit 2 ;;
+esac

@@ -37,6 +37,7 @@
 #include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -281,12 +282,26 @@ static void scan_stop(void)
 	scan_state = SCAN_STOPPED;
 	advlen = 0; advcount = 0;
 }
+/* BlueZ may not be able to connect to a BLE device while this scan is on
+   (searching works next to it). A program that pairs one touches PAUSE_FILE: no scan until the file is gone
+   or not touched for PAUSE_S seconds, so a crash cannot stop the proxy. */
+#define PAUSE_FILE	"/run/toon/bt-pause"
+#define PAUSE_S		120
+static int paused(void)
+{
+	struct stat sb;
+	time_t age;
+	if (stat(PAUSE_FILE, &sb)) return 0;
+	age = time(NULL) - sb.st_mtime;
+	return age > -PAUSE_S && age < PAUSE_S;
+}
 static void scan_update(void)
 {
 	int want = 0;
 	for (int i = 0; i < nclients; i++) want |= clients[i].subscribed;
+	if (paused()) want = 0;
 	if (want && !scan_want) { scan_want = 1; info("scanning %s (window %d/%d ms)", scan_mode ? "active" : "passive", cfg_window_ms, cfg_interval_ms); scan_start(); }
-	else if (!want && scan_want) { scan_want = 0; info("scanning stopped"); scan_stop(); }
+	else if (!want && scan_want) { scan_want = 0; info("scanning stopped"); scan_stop(); broadcast_scanner_state(); }
 }
 
 static void adv_flush(void)

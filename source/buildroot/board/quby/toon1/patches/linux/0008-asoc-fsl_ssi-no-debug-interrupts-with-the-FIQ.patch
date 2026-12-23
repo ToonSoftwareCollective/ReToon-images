@@ -1,0 +1,30 @@
+From: ReToon
+Subject: [PATCH] ASoC: fsl_ssi: no debug interrupts with the FIQ handler
+
+The interrupts of the debug flags (frame sync, last slot, underrun, frame
+rate) are enabled for every stream. With DMA the driver's own interrupt
+handler clears them. In FIQ mode the interrupt goes to imx_ssi_fiq_start,
+which only fills and empties the FIFOs and never clears the others: the FIQ
+fires again at once, as long as a sound plays, and takes most of the CPU
+time of an i.MX27 (a tone at 16 kHz made other work take 2.5 times as long).
+
+Enable only the FIFO interrupts in FIQ mode.
+---
+--- a/sound/soc/fsl/fsl_ssi.c
++++ b/sound/soc/fsl/fsl_ssi.c
+@@ -607,8 +607,13 @@
+ 		vals[RX].sier |= SSI_SIER_RDMAE;
+ 		vals[TX].sier |= SSI_SIER_TDMAE;
+ 	} else {
+-		vals[RX].sier |= SSI_SIER_RIE;
+-		vals[TX].sier |= SSI_SIER_TIE;
++		/*
++		 * The FIQ handler (ssi-fiq.S) only serves the FIFOs. The
++		 * frame/slot/underrun interrupts of the debug flags are never
++		 * cleared by it: with them on, the FIQ fires without end.
++		 */
++		vals[RX].sier = SSI_SIER_RFF0_EN | SSI_SIER_RIE;
++		vals[TX].sier = SSI_SIER_TFE0_EN | SSI_SIER_TIE;
+ 	}
+ }
+ 
