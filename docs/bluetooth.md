@@ -52,6 +52,25 @@ scan running. The duty cycle can be changed in
 device's advertisements; sensors send every few seconds, so missing some is
 fine.
 
+## Keyboards and game pads
+
+A Bluetooth keyboard, mouse or game pad can be paired with the Toon itself
+(BlueZ with its HID and HID over GATT parts; there is no screen for it, a
+program such as a game does it through BlueZ's D-Bus interface, or by hand
+with `bluetoothctl`). It then is an ordinary input device,
+`/dev/input/event*`.
+
+- **Pairings are kept** over a restart and an update, in
+  `config/bluetooth` on the data partition (`toon-btkeep`): saved within 20
+  seconds after a device is paired or removed.
+- **The proxy can be paused while pairing.** BlueZ and the proxy share one
+  radio. Searching works next to the proxy; connecting to a Bluetooth LE
+  device may not (not tried yet with a real one). To be sure, a program that
+  pairs a device touches `/run/toon/bt-pause`, waits a second, and
+  touches it again at least every two minutes while it needs the radio; it
+  removes the file when it is done. Without a touch for two minutes the proxy
+  goes on by itself.
+
 ## Under the hood
 
 `toon-esphomed` is a small C program:

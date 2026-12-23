@@ -12,6 +12,9 @@
   itself: at once, and with a growing pause (up to 10 minutes) when it keeps
   stopping. Each restart is in `/var/log/messages`. A daemon that hangs
   without stopping is not noticed.
+  It also brings the screen back when a program that took it over (a game,
+  another user interface) has crashed: such a program writes its process
+  number and name to `/run/toon/screen-owner` before it stops `toon-ui`.
 - Screen with Home Assistant pages (a five-page dashboard with 154 entities
   runs at a few percent CPU), WiFi setup on the screen, web interface with
   editor, import and settings.

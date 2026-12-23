@@ -124,6 +124,11 @@ than three minutes (no
 sensor answers, or the screen program is not running) `toon-boilerd` uses the
 Toon's own sensor, also when that one was not chosen.
 
+**Warmth of the screen.** A bright screen warms the Toon's own sensor. ReToon
+takes that off by itself, on the Toon 1 and on the Toon 2: up to about 2 °C
+when the screen has been at full brightness for half an hour. When you set a
+correction of your own because the screen is always bright, check it again.
+
 **Correction of the ReToon's own sensor.** When the Toon's own sensor reads
 too high or too low (a warm wall, sun on the case), "Correction of the
 ReToon's own sensor" adds −5.0 .. +5.0 °C in steps of 0.1 to it
