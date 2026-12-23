@@ -550,6 +550,10 @@ bool notify_show(const char *json, notify_cb cb, void *user)
 		return false;
 	}
 	n = calloc(1, sizeof(*n));
+	if (!n) {
+		cJSON_Delete(o);
+		return false;
+	}
 	n->cb = cb;
 	n->user = user;
 	n->volume = -1;

@@ -191,6 +191,8 @@ struct app {
 	time_t mt_settings;
 	uint32_t deadline;		/* of the call running now */
 	size_t buffer_bytes;
+	unsigned pending_calls;
+	size_t pending_call_bytes;
 };
 
 static struct app apps[MAX_APPS];
@@ -3846,6 +3848,8 @@ static JSValue js_notify(JSContext *ctx, JSValueConst this, int argc, JSValueCon
 
 struct ha_wait {
 	struct app *a;
+	size_t bytes;
+	bool charged;
 	JSValue resolve, reject;
 	cJSON *msg;		/* held: not sent yet, the connection is not up */
 	uint32_t until;		/* held: give up then */
@@ -3853,6 +3857,29 @@ struct ha_wait {
 };
 
 static struct ha_wait *held, **held_tail = &held;
+#define APP_MAX_CALLS 16u
+#define ALL_MAX_CALLS 64u
+static unsigned pending_calls;
+static size_t pending_call_bytes;
+#define CALL_DATA_MAX (64u << 10)
+#define APP_CALL_BYTE_BUDGET (1u << 20)
+#define ALL_CALL_BYTE_BUDGET (4u << 20)
+
+static void call_uncharge(struct ha_wait *w)
+{
+	if (!w->charged) return;
+	w->charged = false;
+	w->a->pending_calls--;
+	pending_calls--;
+	w->a->pending_call_bytes -= w->bytes;
+	pending_call_bytes -= w->bytes;
+}
+
+static void call_release(struct ha_wait *w)
+{
+	call_uncharge(w);
+	free(w);
+}
 
 /* may the app call domain.service: listed in its manifest's "services" as
    that, or as "domain.*" */
@@ -3897,6 +3924,8 @@ static void on_call_result(cJSON *result, void *user)
 	struct ha_wait *w = user;
 	struct app *a = w->a;
 
+	/* Promise handlers may immediately start another call. */
+	call_uncharge(w);
 	if (result) {
 		cJSON *resp = cJSON_GetObjectItemCaseSensitive(result, "response");
 		char *s = resp && !cJSON_IsNull(resp) ? cJSON_PrintUnformatted(resp) : NULL;
@@ -3909,7 +3938,7 @@ static void on_call_result(cJSON *result, void *user)
 	}
 	JS_FreeValue(a->ctx, w->resolve);
 	JS_FreeValue(a->ctx, w->reject);
-	free(w);
+	call_release(w);
 }
 
 /* send a call; false when the connection went down while sending */
@@ -3920,10 +3949,11 @@ static bool call_send(struct ha_wait *w)
 	w->msg = NULL;
 	if (ha_request(o, on_call_result, w))
 		return true;
+	call_uncharge(w);
 	call_reject(w->a, w->reject, "not connected to Home Assistant", false);
 	JS_FreeValue(w->a->ctx, w->resolve);
 	JS_FreeValue(w->a->ctx, w->reject);
-	free(w);
+	call_release(w);
 	return false;
 }
 
@@ -3952,10 +3982,11 @@ static void held_poll(void)
 
 			snprintf(why, sizeof(why), "not connected to Home Assistant (%s)", ha_status());
 			cJSON_Delete(w->msg);
+			call_uncharge(w);
 			call_reject(w->a, w->reject, why, false);
 			JS_FreeValue(w->a->ctx, w->resolve);
 			JS_FreeValue(w->a->ctx, w->reject);
-			free(w);
+			call_release(w);
 		} else {
 			*held_tail = w;
 			held_tail = &w->next;
@@ -3971,6 +4002,7 @@ static JSValue js_call(JSContext *ctx, JSValueConst this, int argc, JSValueConst
 	char domain[64], service[64], why[200];
 	cJSON *data = NULL, *ent, *o;
 	bool response = false;
+	size_t data_bytes = 2;
 	const char *s;
 
 	if (!name || sscanf(name, "%63[a-z0-9_].%63[a-z0-9_]", domain, service) != 2) {
@@ -3980,10 +4012,17 @@ static JSValue js_call(JSContext *ctx, JSValueConst this, int argc, JSValueConst
 	JS_FreeCString(ctx, name);
 	if (argc > 1 && JS_IsObject(argv[1])) {
 		js = JS_JSONStringify(ctx, argv[1], JS_UNDEFINED, JS_UNDEFINED);
+		if (JS_IsException(js)) return js;
 		s = JS_IsString(js) ? JS_ToCString(ctx, js) : NULL;
-		data = s ? cJSON_Parse(s) : NULL;
+		data_bytes = s ? strlen(s) : 0;
+		if (!s || data_bytes > CALL_DATA_MAX) {
+			JS_FreeCString(ctx, s); JS_FreeValue(ctx, js);
+			return JS_ThrowRangeError(ctx, "Home Assistant call data too large or invalid");
+		}
+		data = cJSON_Parse(s);
 		JS_FreeCString(ctx, s);
 		JS_FreeValue(ctx, js);
+		if (!data) return JS_ThrowOutOfMemory(ctx);
 	}
 	if (argc > 2 && JS_IsObject(argv[2])) {
 		JSValue v = JS_GetPropertyStr(ctx, argv[2], "response");
@@ -3992,6 +4031,10 @@ static JSValue js_call(JSContext *ctx, JSValueConst this, int argc, JSValueConst
 		JS_FreeValue(ctx, v);
 	}
 	promise = JS_NewPromiseCapability(ctx, funcs);
+	if (JS_IsException(promise)) {
+		cJSON_Delete(data);
+		return promise;
+	}
 	if (!service_allowed(a, domain, service)) {
 		snprintf(why, sizeof(why), "%s.%s is not in the manifest's \"services\"", domain, service);
 		call_reject(a, funcs[1], why, true);
@@ -4009,7 +4052,17 @@ static JSValue js_call(JSContext *ctx, JSValueConst this, int argc, JSValueConst
 		settle(a, funcs[0], JS_NULL, true);
 		goto out;
 	}
+	if (a->pending_calls >= APP_MAX_CALLS || pending_calls >= ALL_MAX_CALLS ||
+	    data_bytes > APP_CALL_BYTE_BUDGET - a->pending_call_bytes ||
+	    data_bytes > ALL_CALL_BYTE_BUDGET - pending_call_bytes) {
+		call_reject(a, funcs[1], "too many pending Home Assistant calls", true);
+		goto out;
+	}
 	o = cJSON_CreateObject();
+	if (!o) {
+		call_reject(a, funcs[1], "out of memory", true);
+		goto out;
+	}
 	cJSON_AddStringToObject(o, "type", "call_service");
 	cJSON_AddStringToObject(o, "domain", domain);
 	cJSON_AddStringToObject(o, "service", service);
@@ -4020,6 +4073,17 @@ static JSValue js_call(JSContext *ctx, JSValueConst this, int argc, JSValueConst
 	{
 		struct ha_wait *w = calloc(1, sizeof(*w));
 
+		if (!w) {
+			cJSON_Delete(o);
+			call_reject(a, funcs[1], "out of memory", true);
+			goto out;
+		}
+		a->pending_calls++;
+		pending_calls++;
+		a->pending_call_bytes += data_bytes;
+		pending_call_bytes += data_bytes;
+		w->bytes = data_bytes;
+		w->charged = true;
 		w->a = a;
 		w->resolve = JS_DupValue(ctx, funcs[0]);
 		w->reject = JS_DupValue(ctx, funcs[1]);
@@ -4027,7 +4091,7 @@ static JSValue js_call(JSContext *ctx, JSValueConst this, int argc, JSValueConst
 			if (!ha_request(o, on_call_result, w)) {
 				JS_FreeValue(ctx, w->resolve);
 				JS_FreeValue(ctx, w->reject);
-				free(w);
+				call_release(w);
 				call_reject(a, funcs[1], "not connected to Home Assistant", true);
 			}
 		} else {

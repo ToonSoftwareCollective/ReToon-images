@@ -463,6 +463,8 @@ static int ws_send(int opcode, const char *data, size_t len)
 	uint32_t mask = lv_rand(1, 0x7fffffff);
 	int ret;
 
+	if (!f)
+		return -1;
 	f[0] = 0x80 | opcode;
 	if (len < 126) {
 		f[1] = 0x80 | len;
@@ -492,8 +494,8 @@ static void send_json(cJSON *o)
 {
 	char *s = cJSON_PrintUnformatted(o);
 
-	if (s && ws_send(1, s, strlen(s)))
-		drop("Connection lost", 5);
+	if (!s || ws_send(1, s, strlen(s)))
+		drop(s ? "Connection lost" : "Out of memory", 5);
 	free(s);
 	cJSON_Delete(o);
 }
@@ -539,11 +541,17 @@ bool ha_request(cJSON *o, ha_cb cb, void *user)
 		cJSON_Delete(o);
 		return false;
 	}
+	p = calloc(1, sizeof(*p));
+	if (!p) {
+		cJSON_Delete(o);
+		return false;
+	}
 	cJSON_AddNumberToObject(o, "id", id);
 	send_json(o);
-	if (st != H_READY)	/* the link went down while sending */
+	if (st != H_READY) {
+		free(p);
 		return false;
-	p = calloc(1, sizeof(*p));
+	}
 	p->id = id;
 	p->until = now_ms() + REQUEST_TIMEOUT_MS;
 	p->cb = cb;
