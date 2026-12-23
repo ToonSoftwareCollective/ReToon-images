@@ -22,6 +22,8 @@ head=r"""
 #define APP_BUFFER_BUDGET (8u<<20)
 #define ALL_BUFFER_BUDGET (16u<<20)
 #define PICTURE_CACHE_BUDGET (16u<<20)
+#define DECODE_BUFFER_BUDGET (16u<<20)
+static size_t decode_bytes;
 #define SCREEN_W 1024
 struct app{JSRuntime*rt;JSContext*ctx;size_t buffer_bytes;};static struct app app,other;
 static struct app*app_of(JSContext*ctx){(void)ctx;return &app;}
@@ -42,7 +44,7 @@ timers=s[s.index('struct timer {'):s.index('static JSValue add_timer')]
 parts=timers+function(s,'add_timer')+function(s,'js_set_timeout')+function(s,'js_clear_timer')+function(s,'timers_poll')
 parts+='#define realloc resize\n'+function(s,'request_reserve')+'\n#undef realloc\n'
 parts+=function(s,'request_slot')+function(s,'on_data')+function(s,'request_release_buffers')
-parts+=function(s,'picture_cache_bytes')+function(s,'picture_cache_room')+function(s,'pic_thread')+function(s,'decode_max')+function(s,'pic_decode_start')
+parts+=function(s,'picture_cache_bytes')+function(s,'picture_cache_room')+function(s,'decode_release')+function(s,'pic_thread')+function(s,'decode_max')+function(s,'pic_decode_start')
 test=r"""
 int main(void){
  app.rt=JS_NewRuntime();app.ctx=JS_NewContext(app.rt);assert(app.ctx);JS_SetMemoryLimit(app.rt,24u<<20);
@@ -70,7 +72,13 @@ int main(void){
  assert(!pictures[2].failed&&pictures[2].decoding&&pictures[2].wait_data);go=true;
  for(int i=0;i<3000;i++){pthread_mutex_lock(&pic_lock);unsigned active=decode_jobs;pthread_mutex_unlock(&pic_lock);if(!active)break;usleep(1000);}
  pthread_mutex_lock(&pic_lock);assert(!decode_jobs);pthread_mutex_unlock(&pic_lock);usleep(10000);
- assert(pictures[0].px&&pictures[1].px);free(pictures[0].px);free(pictures[1].px);free(pictures[2].wait_data);
+ assert(pictures[0].px&&pictures[1].px);free(pictures[0].px);free(pictures[1].px);decode_release(pictures[2].wait_len);free(pictures[2].wait_data);assert(!decode_bytes);
+ struct pic queued[10]={0};decode_jobs=2;
+ for(int i=0;i<8;i++){pic_decode_start(&queued[i],malloc(2u<<20),2u<<20);assert(queued[i].wait_data);}
+ assert(decode_bytes==DECODE_BUFFER_BUDGET);
+ pic_decode_start(&queued[8],malloc(1),1);assert(queued[8].failed&&!queued[8].wait_data);
+ pic_decode_start(&queued[0],malloc(1u<<20),1u<<20);assert(queued[0].wait_data&&decode_bytes==15u*1024*1024);
+ for(int i=0;i<8;i++){decode_release(queued[i].wait_len);free(queued[i].wait_data);}decode_jobs=0;assert(!decode_bytes);
  JS_FreeValue(app.ctx,g);JS_FreeContext(app.ctx);JS_FreeRuntime(app.rt);
  puts("ok: timer/cancel quotas, transfer budgets, slot release, OOM, image cache and decoder concurrency");
 }

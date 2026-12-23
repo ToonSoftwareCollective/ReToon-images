@@ -2158,6 +2158,16 @@ static pthread_mutex_t pic_lock = PTHREAD_MUTEX_INITIALIZER;
 #define APP_MAX_PICTURE_USES 64u
 #define PICTURE_CACHE_BUDGET (16u << 20)
 static unsigned decode_jobs;
+/* Compressed data stays charged while queued and while a worker owns it. */
+#define DECODE_BUFFER_BUDGET (16u << 20)
+static size_t decode_bytes;
+
+static void decode_release(size_t len)
+{
+	pthread_mutex_lock(&pic_lock);
+	decode_bytes -= len;
+	pthread_mutex_unlock(&pic_lock);
+}
 
 struct pic_job {
 	struct pic *p;
@@ -2365,6 +2375,7 @@ static void *pic_thread(void *arg)
 	}
 	j->p->decoding = false;
 	decode_jobs--;
+	decode_bytes -= j->len;
 	pthread_mutex_unlock(&pic_lock);
 	free(j->data);
 	free(j);
@@ -2385,10 +2396,23 @@ static void pic_decode_start(struct pic *p, uint8_t *data, size_t len)
 	struct pic_job *j;
 
 	pthread_mutex_lock(&pic_lock);
+	if (p->wait_data) {
+		decode_bytes -= p->wait_len;
+		free(p->wait_data);
+		p->wait_data = NULL;
+	}
+	if (len > DECODE_BUFFER_BUDGET - decode_bytes) {
+		p->decoding = false;
+		p->failed = true; p->got = now_ms();
+		snprintf(p->err, sizeof(p->err), "decode buffer limit reached");
+		pthread_mutex_unlock(&pic_lock);
+		free(data);
+		return;
+	}
+	decode_bytes += len;
 	p->decoding = true;
 	if (decode_jobs >= decode_max()) {
 		pthread_mutex_unlock(&pic_lock);
-		free(p->wait_data);
 		p->wait_data = data;
 		p->wait_len = len;
 		return;
@@ -2398,7 +2422,7 @@ static void pic_decode_start(struct pic *p, uint8_t *data, size_t len)
 	j = calloc(1, sizeof(*j));
 	if (!j) {
 		pthread_mutex_lock(&pic_lock);
-		p->decoding = false; decode_jobs--;
+		p->decoding = false; decode_jobs--; decode_bytes -= len;
 		p->failed = true; p->got = now_ms();
 		snprintf(p->err, sizeof(p->err), "out of memory");
 		pthread_mutex_unlock(&pic_lock);
@@ -2407,7 +2431,7 @@ static void pic_decode_start(struct pic *p, uint8_t *data, size_t len)
 	j->p = p; j->data = data; j->len = len;
 	if (pthread_create(&t, NULL, pic_thread, j)) {
 		pthread_mutex_lock(&pic_lock);
-		p->decoding = false; decode_jobs--;
+		p->decoding = false; decode_jobs--; decode_bytes -= len;
 		p->failed = true; p->got = now_ms();
 		pthread_mutex_unlock(&pic_lock);
 		free(data); free(j); return;
@@ -2724,6 +2748,7 @@ static void pic_free(struct pic *p)
 	}
 	curl_slist_free_all(p->headers);
 	free(p->px);
+	if (p->wait_data) decode_release(p->wait_len);
 	free(p->wait_data);
 	gif_free(&p->anim);
 	gif_free(&p->anim_new);
@@ -2855,6 +2880,7 @@ static void pic_poll(void)
 				uint8_t *data = p->wait_data;
 
 				p->wait_data = NULL;
+				decode_release(p->wait_len);
 				pic_decode_start(p, data, p->wait_len);
 			}
 		}
