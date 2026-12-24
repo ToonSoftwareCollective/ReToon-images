@@ -214,7 +214,8 @@ bool appbus_online(void);
 void appbus_poll(appbus_cb cb);
 
 void apps_init(void);
-lv_obj_t *apps_camera_picture(lv_obj_t *parent, const char *camera, int w, int h);
+lv_obj_t *apps_camera_picture(lv_obj_t *parent, const char *camera, int w, int h,
+			      bool stream, int fps, int every);
 void apps_poll(void);
 lv_obj_t *apps_card(lv_obj_t *parent, cJSON *cfg, int w);
 void apps_card_full(lv_obj_t *root);	/* it has a whole screen to itself */

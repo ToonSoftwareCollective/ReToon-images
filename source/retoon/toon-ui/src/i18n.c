@@ -183,6 +183,7 @@ static const char *const nl[][2] = {
 	{ "%s · %d members", "%s · %d leden" },
 	{ "%s · %d members, %d unavailable", "%s · %d leden, %d niet beschikbaar" },
 	{ "No picture from this camera", "Geen beeld van deze camera" },
+	{ "Picture may be out of date", "Beeld mogelijk verouderd" },
 	{ "Restart the Toon now? ReToon starts again.", "De Toon nu herstarten? ReToon start daarna weer." },
 	{ "Restart the Toon now? It will start the original Toon software, because "
 	  "\"Always start ReToon\" is off (web interface, System).",
