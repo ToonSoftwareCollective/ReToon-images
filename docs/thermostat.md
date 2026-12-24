@@ -155,6 +155,52 @@ heat pump or an airco with them. ("Heat request" is there with any boiler.)
   the boiler is not asked for heat, and nothing about cooling is sent to it.
 - With an OpenTherm boiler that can cool, the setting changes nothing.
 
+## External heat request: heat for other rooms
+
+With radiator valves of their own upstairs, another room can need heat while
+the room of the Toon is warm enough. Home Assistant, or anything else over
+MQTT, can then ask the boiler for heat without touching the thermostat:
+
+- In Home Assistant: the switch "External heat request", and the number
+  "External heat request temperature" for the water (20–80 °C, OpenTherm
+  only; 45 at first).
+- Over MQTT, on `retoon/boiler/set`: `heat_request 45` (on, with this water
+  temperature), `heat_request on`, `heat_request off`.
+
+It comes on top of what the Toon's own room needs. When both ask, the water
+gets the higher of the two temperatures, never above the maximum flow
+temperature. The target on the screen stays as it is and can be changed as
+usual. While only the request heats, the thermostat says "External heat
+request" in place of "Idle"; in Home Assistant the thermostat stays "idle" and
+"Heat request" is on.
+
+- **There is no time limit.** It ends when it is switched off, or when the
+  connection it came through is gone for 5 minutes: the one with Home
+  Assistant, or for a request over MQTT the ReToon's own MQTT connection. The
+  Toon's own broker runs on the Toon itself, so a request sent there stays on
+  until something sends `heat_request off`.
+- It survives a restart of the Toon that takes less than 5 minutes.
+- With the thermostat off, and in the cooling season, the boiler does not
+  heat for it.
+- The thermostat learns nothing about its own room while the request heats,
+  and for half an hour after it.
+- **Closing the radiators in the Toon's own room** is up to Home Assistant.
+  When they stay open, that room gets warm too.
+
+Example: heat while a valve upstairs asks for it.
+
+```yaml
+- alias: Heat for upstairs
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.upstairs_needs_heat
+      to: ["on", "off"]
+  actions:
+    - action: "switch.turn_{{ trigger.to_state.state }}"
+      target:
+        entity_id: switch.toon_external_heat_request
+```
+
 ## OpenTherm over WiFi (ESPHome)
 
 Instead of the boiler module and its cable, the Toon can reach the boiler

@@ -33,6 +33,19 @@ below.
 | `/mnt/data/toon-os/config/update.conf` | `auto=off`: ReToon does not look for updates by itself |
 | `toon-sound`, `toon-wifi` | sound and WiFi |
 
+## 1.123
+
+- **Action: `retoon/boiler` can say `heat=1` while the Toon's own room needs no
+  heat.** Home Assistant or MQTT can now ask for heat for another room
+  (`heat_request` on `retoon/boiler/set`). New in `retoon/boiler`:
+  `heat_own` (the boiler heats for the Toon's own room), `heat_request_now`
+  (another room asks for heat now), `heat_request` (switched on),
+  `heat_request_flow` and `heat_request_from` (`ha` or `mqtt`). ReToon shows
+  "Heating" only for `heat_own=1`, and "External heat request" for
+  `heat_request_now=1`. The target does not change.
+- **Info: `retoon/link`** on the local broker is new: `ha=1` while Home
+  Assistant can be reached over MQTT, repeated every 30 seconds.
+
 ## 1.122
 
 - **Action: an update can be started from Home Assistant.** There is an update
