@@ -166,7 +166,8 @@ Where the settings are kept:
 | Normal brightness, dimming; back to the home page; sliding pages | `config/ui.conf` |
 | Pages, their cards and places, the dimmed home page | `config/dashboard.json` |
 | Thermostat: sensors, presets, week program, options | `config/thermostat.json` |
-| Update by itself (`auto=hourly`, `nightly`, `weekly`) | `config/update.conf` |
+| Update by itself (`auto=hourly`, `nightly`, `weekly`: installs what it finds; no file: looks once a day and only tells; `off`: does not look) | `config/update.conf` |
+| Diagnostics (`mode=off`, `local`, `remote`, `host=`, `port=`) | `config/logging.conf` |
 | Update apps by themselves (there or not) | `config/apps-autoupdate` |
 | Meter adapters that are read (`meters=`) | `config/zwave.conf` |
 | Password of the web interface | `config/web.conf` |
@@ -180,6 +181,39 @@ ReToon keeps it in `config/dropbear/authorized_keys` when the Toon restarts
 or updates. To keep it right away (before a power cut, say), run
 `/etc/init.d/S49toon-hostkeys save`. To remove all keys, empty the file and
 run that again.
+
+**Backup.** Under System, Backup: every setting and the installed apps in one
+file (`toon-backup make`), and back on this or another Toon
+(`toon-backup restore <file>`, then a restart). The passwords are in it, so
+keep it safe. Graphs are not in it, nor the program an app such as DOOM
+brought: install that app again. Two Toons with the same backup also have the
+same name: change it on one of them.
+
+**Diagnostics.** Under System, off by default. *Local* keeps what the screen
+reports (a camera that gives no picture, a sound that fails) in memory, two
+files of 256 KiB at most, to download from the same place; it is gone after a
+restart. *Syslog server* sends that and the Toon's whole log to another
+machine, over UDP and not encrypted.
+
+**The certificate** of the web interface is made on the Toon and renewed by
+itself about every two years; the browser then asks once more whether to trust
+it. Your own can go in its place: `config/web-cert.pem` and
+`config/web-key.pem`, then `/etc/init.d/S51toon-web restart`.
+
+**In a network with a strict firewall** the Toon uses:
+
+| From | To | Port | For |
+|---|---|---|---|
+| Toon | DNS server | 53/udp | names |
+| Toon | internet | 123/udp | the time (NTP), unless you set your own server |
+| Toon | internet | 443/tcp | GitHub (updates, apps), and what apps fetch |
+| Toon | Home Assistant | 8123/tcp, or 443/tcp behind a proxy | pages with live values |
+| Toon | MQTT broker | 1883/tcp | Home Assistant's MQTT |
+| your network | Toon | 443/tcp (80/tcp only sends on to it) | web interface |
+| your network | Toon | 22/tcp | SSH |
+| Home Assistant | Toon | 6053/tcp | Bluetooth proxy (Toon 2), when it is on |
+
+Home Assistant's SSH integrations often ping first: let ICMP through for them.
 
 The **Apps** tab installs, updates and removes apps from the app catalogue
 and holds each app's settings, see [apps.md](apps.md).
