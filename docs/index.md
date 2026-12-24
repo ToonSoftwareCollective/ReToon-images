@@ -14,6 +14,7 @@ apps are in [ReToon-apps](https://github.com/ToonSoftwareCollective/ReToon-apps)
 - [Zigbee and Thread](radio.md): the Toon 2's radio for zigbee2mqtt or as a Thread border router
 - [Sound](sound.md): sounds, tones and the volume
 - [Status](status.md): what works, what is not tested yet, what is not done
+- [For FreeToon](freetoon.md): what changes in ReToon that matters to FreeToon, per version
 
 What changed in each version is in the notes of each
 [release](https://github.com/ToonSoftwareCollective/ReToon-images/releases).
