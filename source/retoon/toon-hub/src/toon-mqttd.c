@@ -29,6 +29,8 @@
  *   notify         a message on the screen (banner or popup, toon-ui's
  *                  notify.c): plain text, or JSON with title, level,
  *                  buttons, sound... on <base>/notify/set
+ *   update         a newer ReToon; installing it starts the countdown to
+ *                  the restart on the screen (toon-autoupdate)
  *   event          a tap on such a message: event_type "button" (with the
  *                  button's label) or "dismissed", with its tag and title
  *
@@ -80,6 +82,7 @@
 #define METER_FILE	STATE "meter"		/* meter adapters, from toon-zwaved */
 #define CLIMATE_FILE	STATE "climate"
 #define VOC_FILE	STATE "voc"
+#define UPDATE_FILE	STATE "update"		/* installed=v.., latest=v.., busy= (toon-autoupdate) */
 #define LANG_FILE	"/mnt/data/toon-os/config/language"
 #define LOCAL_HOST	"127.0.0.1"	/* the Toon's own broker */
 #define LOCAL_PORT	1883
@@ -98,7 +101,7 @@ enum { C_SENSOR, C_BINARY, C_OTHER };
  */
 struct entity {
 	const char *key, *component, *name, *extra;
-	char last[96];
+	char last[112];
 };
 
 #define DIAG	"\"entity_category\":\"diagnostic\","
@@ -182,6 +185,10 @@ static struct entity entities[] = {
 	{ "thermostat_sensor", "select", "Thermostat sensor", NULL },
 	/* the page on the screen; its options come from toon-ui: page_discovery() */
 	{ "page", "select", "Page", NULL },
+	{ "update", "update", "Update",
+	  "\"device_class\":\"firmware\",\"title\":\"ReToon\",\"entity_category\":\"config\","
+	  "\"release_url\":\"https://github.com/ToonSoftwareCollective/ReToon-images/releases\","
+	  "\"payload_install\":\"install\",\"command_topic\":\"%s/update/set\"" },
 
 	/* the extra topics of these are filled in by publish_discovery() */
 	{ "thermostat/mode", "climate", "Thermostat", NULL },
@@ -515,6 +522,18 @@ static void entity_value(const char *key, char *out, size_t len)
 	snprintf(out, len, NONE);
 	ot = !file_value(BOILER_FILE, "mode", buf, sizeof(buf)) && !strcmp(buf, "opentherm");
 
+	if (!strcmp(key, "update")) {
+		char have[24] = "", latest[24] = "", busy[4] = "";
+
+		file_value(UPDATE_FILE, "installed", have, sizeof(have));
+		file_value(UPDATE_FILE, "latest", latest, sizeof(latest));
+		file_value(UPDATE_FILE, "busy", busy, sizeof(busy));
+		/* with a "v" on the bus, which would make a number of 1.130 */
+		if (have[0] == 'v' && latest[0] == 'v')
+			snprintf(out, len, "{\"installed_version\":\"%.17s\",\"latest_version\":\"%.17s\"%s}",
+				 have + 1, latest + 1, busy[0] == '1' ? ",\"in_progress\":true" : "");
+		return;
+	}
 	if (!strcmp(key, "temperature") || !strcmp(key, "thermostat/current")) {
 		/* what the thermostat works with: the chosen sensors' average,
 		   or the Toon's own sensor */
@@ -1232,7 +1251,7 @@ static pthread_mutex_t round_lock = PTHREAD_MUTEX_INITIALIZER;
 static void publish_states(int all)
 {
 	static char lim_sent[48] = "-";
-	char topic[160], value[96], lim[48];
+	char topic[160], value[112], lim[48];
 	unsigned int i;
 
 	pthread_mutex_lock(&round_lock);
@@ -1395,6 +1414,9 @@ static void ha_command(const char *key, const struct mosquitto_message *msg, con
 					break;
 				}
 			}
+	} else if (!strcmp(key, "update/set")) {
+		if (!strcmp(val, "install"))
+			publish(&loc, LOCAL_BASE "/update/set", "install", 0);
 	} else if (!strcmp(key, "boiler_connection/set")) {
 		if (!strcmp(val, "OpenTherm"))
 			boiler_command("mode ot\n");
@@ -1414,7 +1436,7 @@ static void ha_command(const char *key, const struct mosquitto_message *msg, con
 static int ha_file(const char *name)
 {
 	return !strcmp(name, "climate") || !strcmp(name, "voc") || !strcmp(name, "boiler") ||
-	       !strcmp(name, "ui");
+	       !strcmp(name, "ui") || !strcmp(name, "update");
 }
 
 /* runs in a connection's thread */

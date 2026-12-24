@@ -91,11 +91,35 @@ static void out_open(void)
 		wr = mb[OFF_SND_RD / 4];
 }
 
+/* A stopped co-processor must not keep the player (and UI sound_busy) alive. */
+static uint64_t monotonic_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+static void wait_progress(uint32_t *previous, uint64_t *since)
+{
+	uint32_t rd = mb[OFF_SND_RD / 4];
+	if (rd != *previous) {
+		*previous = rd;
+		*since = monotonic_ms();
+	} else if (monotonic_ms() - *since >= 2000) {
+		die("no sound progress from %s for two seconds", "the co-processor");
+	}
+}
+
 static void m4_put(uint8_t v)
 {
-	while (wr - mb[OFF_SND_RD / 4] >= SND_SIZE - 1) {
-		mb[OFF_SND_WR / 4] = wr;
-		usleep(10000);
+	if (wr - mb[OFF_SND_RD / 4] >= SND_SIZE - 1) {
+		uint32_t previous = mb[OFF_SND_RD / 4];
+		uint64_t since = monotonic_ms();
+		do {
+			mb[OFF_SND_WR / 4] = wr;
+			wait_progress(&previous, &since);
+			usleep(10000);
+		} while (wr - mb[OFF_SND_RD / 4] >= SND_SIZE - 1);
 	}
 	ring[wr % SND_SIZE] = v;
 	wr++;
@@ -157,8 +181,12 @@ static void out_close(void)
 		return;
 	}
 	mb[OFF_SND_WR / 4] = wr;
-	for (int i = 0; i < 300 && mb[OFF_SND_RD / 4] != wr; i++)
+	uint32_t previous = mb[OFF_SND_RD / 4];
+	uint64_t since = monotonic_ms();
+	while (mb[OFF_SND_RD / 4] != wr) {
+		wait_progress(&previous, &since);
 		usleep(10000);
+	}
 }
 
 /* ---------- sounds ---------- */

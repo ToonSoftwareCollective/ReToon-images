@@ -15,6 +15,7 @@
 /* a path "retoon:<name>" reads the newest retoon/<name> from the bus */
 #define STATE	"retoon:"
 FILE *state_open(const char *path);
+void diagnostics_start(void);
 
 #define CONFIG_DIR	"/mnt/data/toon-os/config"
 #define DASHBOARD_FILE	CONFIG_DIR "/dashboard.json"
@@ -89,6 +90,7 @@ const char *state_text(const char *state);	/* "on" -> "Aan"; NULL: keep it */
 const char *status_text(const char *s, char *buf, size_t len);
 struct tm;
 void date_text(char *out, size_t len, const struct tm *tm);
+bool moment_text(const char *iso, char *out, size_t len);
 uint32_t now_ms(void);
 void set_status(const char *key, const char *value);
 
@@ -189,6 +191,10 @@ void energy_poll(void);
 void wifi_init(void);
 void wifi_poll(void);
 void wifi_open(bool automatic);
+const char *update_waiting(void);	/* update.c: the newer version, or NULL */
+void update_open(void);
+void update_close(void);
+void update_poll(void);
 bool wifi_connected(void);
 bool net_ready(void);		/* an address, or 30 s after the start without one */
 int wifi_signal(void);		/* dBm, 0 unknown */

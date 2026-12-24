@@ -249,6 +249,7 @@ case "$REQUEST_METHOD $PATH_INFO" in
 {"hostname":"$(esc "$(hostname)")","own_hostname":"$(esc "$(head -n 1 $DIR/hostname 2>/dev/null)")",
 "default_hostname":"toon-$(esc "$(val /run/toon/id id)")",
 "ntp_server":"$(esc "$(val $DIR/ntp.conf server)")",
+"log_mode":"$(esc "$(val $DIR/logging.conf mode)")","log_host":"$(esc "$(val $DIR/logging.conf host)")","log_port":"$(esc "$(val $DIR/logging.conf port)")",
 "autoboot":"$([ -e $DIR/autoboot ] && echo 1 || echo 0)",
 "root_pw_own":$([ -s $DIR/root.hash ] && echo 1 || echo 0),
 "zwave_mode":"$(esc "$(val $DIR/zwave.conf mode)")","zwave_allow":"$(esc "$(val $DIR/zwave.conf allow)")",
@@ -380,10 +381,11 @@ JSON
 	ok
 	;;
 "POST /settings/update")
-	# updating by itself (toon-autoupdate): off, hourly, nightly, weekly
+	# updating by itself (toon-autoupdate): notify (the standard, no file),
+	# off, hourly, nightly, weekly
 	save_conf $DIR/update.conf auto
 	case "$(val $DIR/update.conf auto)" in
-	hourly|nightly|weekly) ;;
+	off|hourly|nightly|weekly) ;;
 	*) rw; rm -f $DIR/update.conf; ro ;;
 	esac
 	ok
@@ -544,6 +546,27 @@ JSON
 	/etc/init.d/S39toon-rootpw start
 	ok
 	;;
+"GET /backup")
+	# every setting in one file (toon-backup)
+	f=$(mktemp /tmp/toon-backup-file.XXXXXX) || fail "Cannot make the backup" "500 Internal Server Error"
+	toon-backup make > $f 2>/dev/null || { rm -f $f; fail "Cannot make the backup" "500 Internal Server Error"; }
+	reply "200 OK" "application/gzip"
+	cat $f
+	rm -f $f
+	exit 0
+	;;
+"POST /restore")
+	f=$(mktemp /tmp/toon-backup-file.XXXXXX) || fail "Cannot read the backup" "500 Internal Server Error"
+	body > $f
+	# the restart has to come back to ReToon, also when "Always start" was off
+	next_boot retoon || { rm -f $f; fail "Cannot reach the boot partition" "500 Internal Server Error"; }
+	msg=$(toon-backup restore $f 2>&1 >/dev/null) || { rm -f $f; fail "$msg"; }
+	rm -f $f
+	reply "200 OK" "application/json"
+	echo '{"ok":true}'
+	(sleep 1; sync; reboot) >/dev/null 2>&1 &
+	exit 0
+	;;
 "POST /settings/factory")
 	# Back to how a new ReToon starts: everything in the configuration
 	# directory goes (WiFi, Home Assistant, MQTT, pages, thermostat, the
@@ -563,6 +586,32 @@ JSON
 	 sync
 	 mount -o remount,ro /mnt/data
 	 reboot) >/dev/null 2>&1 &
+	exit 0
+	;;
+"POST /settings/logging")
+	tmp=$(mktemp /tmp/toon-logging.XXXXXX) || fail "Cannot read the settings" "500 Internal Server Error"
+	body | tr -d '\r' > "$tmp"
+	mode=$(val "$tmp" mode); host=$(val "$tmp" host); port=$(val "$tmp" port); rm -f "$tmp"
+	case "$mode" in off|local|remote) ;; *) fail "Choose a logging destination" ;; esac
+	port=${port:-514}
+	case "$port" in ''|*[!0-9]*) fail "Use a port from 1 to 65535" ;; esac
+	[ ${#port} -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || fail "Use a port from 1 to 65535"
+	if [ "$mode" = remote ]; then
+		[ ${#host} -le 253 ] && printf '%s\n' "$host" | grep -Eq '^[A-Za-z0-9:][A-Za-z0-9.:-]*$' || fail "Use a syslog hostname or IP address"
+	fi
+	tmp=$(mktemp /tmp/toon-logging.XXXXXX) || fail "Cannot write the settings" "500 Internal Server Error"
+	printf 'mode=%s\nhost=%s\nport=%s\n' "$mode" "$host" "$port" > "$tmp"
+	if ! rw; then rm -f "$tmp"; fail "Cannot write the settings" "500 Internal Server Error"; fi
+	if ! atomic_save "$tmp" "$DIR/logging.conf"; then rm -f "$tmp"; ro; fail "Cannot write the settings" "500 Internal Server Error"; fi
+	rm -f "$tmp"; ro
+	# the Toon's own log goes to that server too, or no longer
+	(toon-syslog; /etc/init.d/S50toon-ui restart) >/dev/null 2>&1 </dev/null &
+	ok
+	;;
+"GET /diagnostics/log")
+	[ "$(val $DIR/logging.conf mode)" = local ] && [ -f /tmp/retoon-diagnostics.log ] || fail "No local diagnostics" "404 Not Found"
+	reply "200 OK" "text/plain; charset=utf-8"
+	head -c 262144 /tmp/retoon-diagnostics.log
 	exit 0
 	;;
 "POST /settings/ntp")

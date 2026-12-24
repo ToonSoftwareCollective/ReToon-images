@@ -1,0 +1,18 @@
+#!/bin/sh
+# shutdown [-r|-h|-P] [now|+minutes]: busybox has only reboot and poweroff,
+# and other programs (Home Assistant's SSH integration) know this one.
+# Without -r the Toon stays off until it has been without power.
+what=poweroff wait=0
+for a in "$@"; do
+	case "$a" in
+	-r) what=reboot ;;
+	-h|-P|-H|now) ;;
+	+[0-9]*) wait=${a#+} ;;
+	*) echo "usage: shutdown [-r|-h|-P] [now|+minutes]" >&2; exit 2 ;;
+	esac
+done
+case "$wait" in *[!0-9]*) wait=0 ;; esac
+[ $# -gt 0 ] || { echo "usage: shutdown [-r|-h|-P] [now|+minutes]" >&2; exit 2; }
+[ "$wait" = 0 ] || sleep $((wait * 60))
+sync
+exec $what

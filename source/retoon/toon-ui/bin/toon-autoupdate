@@ -1,13 +1,18 @@
 #!/bin/sh
 # Updating by itself: config/update.conf "auto=" says when ReToon looks for
-# an update (hourly, nightly around 3:00, weekly on Sunday night; off or no
-# file: never). An update that is found is installed (toon-update) and the
-# Toon restarts, after a 30-second countdown on the screen (with buttons to
+# an update and installs it (hourly, nightly around 3:00, weekly on Sunday
+# night). notify (standard, no file): it looks once a day and only tells: an
+# icon on the screen (toon-ui, update.c), and in Home Assistant. off: never.
+# An update that is installed restarts the
+# Toon, after a 30-second countdown on the screen (with buttons to
 # restart now or to cancel). After that start, the screen shows a banner that it updated
 # itself (the version is noted on the data partition before the restart).
 # With config/apps-autoupdate there too, the installed apps are updated at the
 # same moments (toon-apps update) when ReToon itself has no update: the
 # screen restarts to load them and then says which ones.
+# The state is on the bus as retoon/update (installed=, latest=, busy=), for
+# the screen and Home Assistant's update entity (toon-mqttd); "install" on
+# retoon/update/set installs what was found.
 DIR=/mnt/data/toon-os/config
 CONF=$DIR/update.conf
 MARK=$DIR/auto-updated
@@ -108,6 +113,9 @@ cancelled() {
 
 # is it time to look, by the setting and what was done last
 due() {
+	# not straight after a start: an update that keeps failing must not
+	# keep the Toon busy, and the network needs a moment
+	[ "$(cut -d. -f1 /proc/uptime)" -ge 600 ] || return 1
 	now=$(date +%s); hour=$(date +%H); day=$(date +%Y%m%d); wday=$(date +%w)
 	[ "$(date +%Y)" -ge 2024 ] || return 1	# no clock yet (NTP)
 	last=$(cut -d' ' -f1 $LAST 2>/dev/null); lastday=$(cut -d' ' -f2 $LAST 2>/dev/null)
@@ -115,37 +123,69 @@ due() {
 	hourly) [ $((now - ${last:-0})) -ge 3600 ] ;;
 	nightly) [ "$hour" = 03 ] && [ "$lastday" != "$day" ] ;;
 	weekly) [ "$wday" = 0 ] && [ "$hour" = 03 ] && [ "$lastday" != "$day" ] ;;
+	notify) [ $((now - ${last:-0})) -ge 86400 ] ;;
 	*) return 1 ;;
 	esac
 }
 
+# what is known, for Home Assistant: again when toon-update found something
+# (also when the web page asked) or is busy with it
+shown=
+publish() {
+	have=$(cat /etc/retoon-version) latest=$have busy=
+	v=$(sed -n 's/.*"app":"\([0-9][^"]*\)".*/\1/p' $STATE 2>/dev/null)
+	case "$(sed -n 's/^{"state":"\([a-z]*\)".*/\1/p' $STATE 2>/dev/null)" in
+	available|done) latest=${v:-$have} ;;
+	working) latest=${v:-$have} busy=1 ;;
+	checking) return ;;	# the last answer stays for now
+	esac
+	# with a v: the bus would make a number of 1.130, and that is 1.13
+	new="installed=v$have
+latest=v$latest
+busy=$busy"
+	[ "$new" = "$shown" ] && return
+	echo "$new" | toon-bus put update && shown=$new
+}
+
+install() {
+	/usr/bin/toon-update install >/dev/null 2>&1
+	publish
+	grep -q '"state":"done"' $STATE 2>/dev/null || return
+	v=$(sed -n 's/.*"app":"\([^"]*\)".*/\1/p' $STATE)
+	rw && echo "$v" > $MARK
+	ro
+	logger -t toon-autoupdate "installed $v, restarting in $RESTART_S s"
+	if warn "$v"; then
+		sync
+		reboot
+		exit 0
+	fi
+	cancelled "$v"
+}
+
 [ -s $MARK ] && announce &
 
-# not straight after a start: an update that keeps failing must not
-# keep the Toon busy, and the network needs a moment
-sleep 600
-echo "$(date +%s) -" > $LAST	# the night's look is still to come
+[ -e $LAST ] || echo "0 -" > $LAST	# nothing looked for yet
+[ "$(val auto $CONF)" = hourly ] && echo "$(date +%s) -" > $LAST
 while :; do
 	mode=$(val auto $CONF)
+	mode=${mode:-notify}
 	if due "$mode" && [ ! -d /run/toon/update.lock ]; then
 		echo "$(date +%s) $(date +%Y%m%d)" > $LAST
 		/usr/bin/toon-update check >/dev/null 2>&1
 		if grep -q '"state":"available"' $STATE 2>/dev/null; then
-			/usr/bin/toon-update install >/dev/null 2>&1
-			if grep -q '"state":"done"' $STATE 2>/dev/null; then
-				v=$(sed -n 's/.*"app":"\([^"]*\)".*/\1/p' $STATE)
-				rw && echo "$v" > $MARK
-				ro
-				logger -t toon-autoupdate "installed $v, restarting in $RESTART_S s"
-				if warn "$v"; then
-					sync
-					reboot
-					exit 0
-				fi
-				cancelled "$v"
-			fi
+			[ "$mode" = notify ] || install
 		fi
-		[ -e $APPS_AUTO ] && apps_update
+		[ "$mode" != notify ] && [ -e $APPS_AUTO ] && apps_update
 	fi
-	sleep 60
+	publish
+	# a minute, or until Home Assistant asks for the installation
+	t=$(date +%s)
+	cmd=$(mosquitto_sub -h 127.0.0.1 -t retoon/update/set -C 1 -W 60 2>/dev/null)
+	if [ "$cmd" = install ] && [ ! -d /run/toon/update.lock ]; then
+		logger -t toon-autoupdate "installation asked for"
+		install
+	elif [ $(($(date +%s) - t)) -lt 5 ]; then
+		sleep 30	# no broker
+	fi
 done

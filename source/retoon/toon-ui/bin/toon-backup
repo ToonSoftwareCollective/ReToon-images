@@ -1,0 +1,87 @@
+#!/bin/sh
+# The settings of this Toon in one file, and back.
+#   toon-backup make            a .tar.gz on stdout: config/ (pages, WiFi,
+#                               Home Assistant, thermostat, passwords, keys)
+#                               and the installed apps
+#   toon-backup restore <file>  check it, put it in place of what is there;
+#                               the Toon has to restart afterwards
+# On an error one line goes to stderr, for the web page. Not in it: graphs
+# (config/history), and an app's own program (that is fetched again: install
+# the app once more). For the other model of Toon the touch calibration and
+# the web certificate stay out.
+OS=/mnt/data/toon-os
+NEW=$OS/restore.new
+OLD=$OS/restore.old
+fail() { echo "$1" >&2; [ -n "$rw" ] && { rm -rf $NEW; ro; }; exit 1; }
+rw() { mount -o remount,rw /mnt/data && rw=1; }
+ro() { sync; [ -d /run/toon/update.lock ] || mount -o remount,ro /mnt/data 2>/dev/null; }
+model() { if grep -q "Toon 1" /proc/device-tree/model 2>/dev/null; then echo toon1; else echo toon2; fi; }
+
+case "$1" in
+make)
+	T=$(mktemp -d /tmp/toon-backup.XXXXXX) || fail "Cannot make the backup"
+	printf 'retoon-backup=1\nmodel=%s\nversion=%s\nname=%s\ndate=%s\n' \
+		"$(model)" "$(cat /etc/retoon-version)" "$(hostname)" "$(date +%Y-%m-%d)" > $T/retoon-backup
+	cd $OS || fail "Cannot make the backup"
+	: > $T/leave
+	echo config/history > $T/leave
+	ls -d config/dashboard.json.* config/*.before-* 2>/dev/null >> $T/leave
+	for a in apps/*/package.txt; do [ -f "$a" ] && dirname "$a" >> $T/leave; done
+	ls -d apps/.[a-z0-9]* 2>/dev/null >> $T/leave
+	tar -c -f $T/b.tar -X $T/leave config $([ -d apps ] && echo apps) &&
+		cd $T && tar -c -f all.tar retoon-backup b.tar && gzip -c all.tar
+	r=$?
+	cd /; rm -rf $T
+	exit $r
+	;;
+restore)
+	f=$2
+	[ -s "$f" ] || fail "No file received"
+	T=$(mktemp -d /tmp/toon-backup.XXXXXX) || fail "Cannot read the backup"
+	trap 'rm -rf $T' EXIT
+	bad="This is not a backup of a ReToon."
+	gunzip -c "$f" 2>/dev/null | tar -t -f - > $T/names 2>/dev/null || fail "$bad"
+	[ "$(sort $T/names | tr '\n' ' ')" = "b.tar retoon-backup " ] || fail "$bad"
+	gunzip -c "$f" | tar -x -f - -C $T && grep -qx 'retoon-backup=1' $T/retoon-backup || fail "$bad"
+	# only plain files and folders, only under config/ and apps/
+	tar -t -v -f $T/b.tar > $T/list 2>/dev/null || fail "$bad"
+	grep -qv '^[-d]' $T/list && fail "$bad"
+	tar -t -f $T/b.tar > $T/names
+	grep -qv -E '^(config|apps)(/|$)' $T/names && fail "$bad"
+	grep -q -E '(^|/)\.\.(/|$)' $T/names && fail "$bad"
+	grep -q '^config/' $T/names || fail "$bad"
+	[ -d /run/toon/update.lock ] && fail "An update is busy; try again when it is done"
+	rw || fail "Cannot write to the data partition."
+	rm -rf $NEW $OLD
+	mkdir -p $NEW && tar -x -o -f $T/b.tar -C $NEW || fail "Not enough room on the data partition."
+	if ! grep -qx "model=$(model)" $T/retoon-backup; then
+		rm -f $NEW/config/touch.conf $NEW/config/web-cert.pem $NEW/config/web-key.pem
+	fi
+	# the graphs of this Toon stay
+	[ -d $OS/config/history ] && cp -r $OS/config/history $NEW/config/ 2>/dev/null
+	chown -R root:root $NEW; chmod 700 $NEW/config
+	# apps with a program of their own are not in it: those here stay
+	mkdir -p $NEW/apps
+	for a in $OS/apps/*/package.txt; do
+		[ -f "$a" ] && cp -r "$(dirname "$a")" $NEW/apps/ 2>/dev/null
+	done
+	sync
+	# nobody may write its old settings over the new ones: the restart follows
+	for s in S70toon-mqttd S50toon-ui S46toon-boilerd S61toon-zwaved; do
+		[ -x /etc/init.d/$s ] && /etc/init.d/$s stop >/dev/null 2>&1
+	done
+	mount -o remount,rw /mnt/data	# one of those may have closed it
+	mkdir -p $OLD
+	mv $OS/config $OLD/config || fail "Cannot write to the data partition."
+	mv $NEW/config $OS/config || { mv $OLD/config $OS/config; fail "Cannot write to the data partition."; }
+	[ -d $OS/apps ] && mv $OS/apps $OLD/apps
+	mv $NEW/apps $OS/apps
+	rm -rf $NEW $OLD
+	ro
+	sed -n 's/^name=//p' $T/retoon-backup
+	;;
+*)
+	echo "usage: $0 make | restore <file>" >&2
+	exit 2
+	;;
+esac

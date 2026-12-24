@@ -50,6 +50,7 @@ define TOON_UI_INSTALL_TARGET_CMDS
 		sha256sum | cut -c1-10) && \
 	sed -i "s/\(\.\(css\|js\)\)?v=[0-9a-z]*/\1?v=$$v/g" $(TARGET_DIR)/usr/share/toon/web/index.html && \
 	grep -q "app.js?v=$$v" $(TARGET_DIR)/usr/share/toon/web/index.html
+	$(INSTALL) -D -m 0755 $(@D)/toon-log $(TARGET_DIR)/usr/bin/toon-log
 	$(INSTALL) -D -m 0755 $(@D)/toon-api $(TARGET_DIR)/usr/share/toon/web/cgi-bin/api
 	$(INSTALL) -D -m 0755 $(TOON_UI_PKGDIR)/api.sh $(TARGET_DIR)/usr/share/toon/api.sh
 	rm -rf $(TARGET_DIR)/usr/share/toon/web-redirect

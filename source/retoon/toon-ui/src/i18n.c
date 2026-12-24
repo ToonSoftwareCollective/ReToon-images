@@ -3,14 +3,35 @@
  * Dutch one from the table below, or the English text when the language is
  * English or the text is not in the table. A changed language takes effect
  * when toon-ui starts again (the web interface restarts it). */
+#include <math.h>
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <time.h>
 #include "ui.h"
 
 bool lang_nl = true;
 
 static const char *const nl[][2] = {
+	/* a newer ReToon (update.c, and toon-update's own lines) */
+	{ "ReToon %s is available",
+	  "ReToon %s is beschikbaar" },
+	{ "ReToon is up to date",
+	  "ReToon is bijgewerkt" },
+	{ "Now version %s",
+	  "Nu versie %s" },
+	{ "Install",
+	  "Installeren" },
+	{ "Installing. This takes a few minutes; the Toon keeps working.",
+	  "Bezig met installeren. Dit duurt een paar minuten; de Toon blijft gewoon werken." },
+	{ "Installed. The Toon restarts by itself after the countdown, or at the next restart.",
+	  "Geïnstalleerd. De Toon herstart vanzelf na het aftellen, of bij de volgende herstart." },
+	{ "The Toon restarts at the end, after a countdown that you can stop.",
+	  "Aan het eind herstart de Toon, na een aftelling die je kunt stoppen." },
+	{ "Not enough room on the data partition.",
+	  "Niet genoeg ruimte op de gegevenspartitie." },
+	{ "Could not reach the ReToon images on GitHub. Is this ReToon connected to the internet?",
+	  "Kan ReToon op GitHub niet bereiken. Is deze ReToon verbonden met internet?" },
 	/* states and cards */
 	{ "Unavailable", "Niet beschikbaar" },
 	{ "Unknown", "Onbekend" },
@@ -369,4 +390,45 @@ void date_text(char *out, size_t len, const struct tm *tm)
 		return;
 	}
 	snprintf(out, len, "%s %d %s", days[tm->tm_wday % 7], tm->tm_mday, months[tm->tm_mon % 12]);
+}
+
+/* a moment in Home Assistant's notation ("2026-12-25T07:45:00+00:00", UTC
+   unless it says otherwise) in the Toon's own time: "08:45" today, "Fri 08:45"
+   up to 6 days away, else "25 Dec 08:45"; false when it is not one */
+bool moment_text(const char *iso, char *out, size_t len)
+{
+	struct tm tm = { 0 }, now, day;
+	const char *rest = strptime(iso, "%Y-%m-%dT%H:%M:%S", &tm);
+	char date[64], hm[8], sign;
+	int zh, zm, days;
+	time_t t, n = time(NULL), a, b;
+
+	if (!rest)
+		return false;
+	t = timegm(&tm);
+	if (*rest == '.')
+		rest += 1 + strspn(rest + 1, "0123456789");
+	if (sscanf(rest, "%c%2d:%2d", &sign, &zh, &zm) == 3 && (sign == '+' || sign == '-'))
+		t -= (sign == '+' ? 1 : -1) * (zh * 3600 + zm * 60);
+	localtime_r(&n, &now);
+	localtime_r(&t, &tm);
+	strftime(hm, sizeof(hm), "%H:%M", &tm);
+	/* whole days between the two dates: from noon to noon */
+	day = tm; day.tm_hour = 12; day.tm_min = day.tm_sec = 0; day.tm_isdst = -1; a = mktime(&day);
+	day = now; day.tm_hour = 12; day.tm_min = day.tm_sec = 0; day.tm_isdst = -1; b = mktime(&day);
+	days = (int)lround(difftime(a, b) / 86400);
+	if (!days) {
+		snprintf(out, len, "%s", hm);
+		return true;
+	}
+	date_text(date, sizeof(date), &tm);	/* "vrijdag 25 december" */
+	if (abs(days) <= 6) {
+		snprintf(out, len, "%.*s %s", lang_nl ? 2 : 3, date, hm);
+	} else {
+		char *m = strrchr(date, ' ');
+
+		snprintf(out, len, "%d %.3s %s", tm.tm_mday,
+			 lang_nl && tm.tm_mon == 2 ? "mrt" : m ? m + 1 : "", hm);
+	}
+	return true;
 }

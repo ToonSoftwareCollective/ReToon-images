@@ -507,8 +507,11 @@ static void command(char *line)
 		wifi_open(false);
 	} else if (!strcmp(line, "info")) {
 		info_open();
+	} else if (!strcmp(line, "update")) {
+		update_open();
 	} else if (!strcmp(line, "close")) {
 		info_close(NULL);
+		update_close();
 		apps_close();
 	} else if (!strncmp(line, "text ", 5) && test_ta) {
 		lv_textarea_add_text(test_ta, line + 5);
@@ -790,6 +793,7 @@ int main(int argc, char **argv)
 	signal(SIGTERM, on_signal);
 	signal(SIGINT, on_signal);
 	signal(SIGPIPE, SIG_IGN);
+	diagnostics_start();
 	mkdir("/run/toon", 0755);
 	lang_load();
 
@@ -880,6 +884,7 @@ int main(int argc, char **argv)
 		apps_poll();
 		cmd_poll();
 		notify_poll();
+		update_poll();
 		dim_poll();
 		usleep(LV_MIN(wait, 8) * 1000);
 	}

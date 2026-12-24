@@ -92,6 +92,39 @@ write_conf() {	# https: 1 or 0
 	fi
 }
 
+# Our own certificate, made here. Phones and tablets of Apple refuse one that
+# is valid for more than 825 days or is not marked for a web server, without
+# a way around it; up to 1.121 it was valid until 2049. So: 800 days, and a new
+# one at a start in its last 90. One that somebody put there stays.
+cert_ok() {
+	[ -s $CERT ] && [ -s $KEY ] || return 1
+	what=$(openssl x509 -in $CERT -noout -issuer -enddate 2>/dev/null) || return 1
+	case "$what" in
+	*"Dec 31 23:59:59 2049"*) return 1 ;;
+	*"O = ReToon"*|*O=ReToon*) openssl x509 -in $CERT -noout -checkend 7776000 >/dev/null ;;
+	*) return 0 ;;
+	esac
+}
+new_cert() {
+	name=$(hostname)
+	# the clock may not be set yet on a first start: not before this image
+	now=$(date +%s)
+	built=$(date -r /etc/retoon-version +%s 2>/dev/null || echo 0)
+	[ "$now" -ge "$built" ] || now=$built
+	alt="DNS:$name.local,DNS:$name"
+	for i in $(ip -4 addr show scope global 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p'); do
+		alt="$alt,IP:$i"
+	done
+	day() { date -u -d "@$1" +%Y%m%d%H%M%SZ; }
+	rw && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
+		-keyout $KEY.new -out $CERT.new -subj "/O=ReToon/CN=$name.local" \
+		-addext "subjectAltName=$alt" -addext "extendedKeyUsage=serverAuth" \
+		-not_before "$(day $((now - 86400)))" -not_after "$(day $((now + 800 * 86400)))" 2>/dev/null &&
+		chmod 600 $KEY.new && mv $KEY.new $KEY && mv $CERT.new $CERT
+	rm -f $KEY.new $CERT.new
+	ro
+}
+
 case "$1" in
   start)
 	mkdir -p /run/toon
@@ -101,16 +134,7 @@ case "$1" in
 		rw && echo "password=$pw" >> $DIR/web.conf && chmod 600 $DIR/web.conf
 		ro
 	fi
-	if [ ! -s $CERT ] || [ ! -s $KEY ]; then
-		# fixed dates: the clock may not be set yet on a first start
-		name=$(hostname)
-		rw && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-			-keyout $KEY.new -out $CERT.new -subj "/CN=$name.local" \
-			-addext "subjectAltName=DNS:$name.local,DNS:$name" \
-			-not_before 20250101000000Z -not_after 20491231235959Z 2>/dev/null &&
-			chmod 600 $KEY.new && mv $KEY.new $KEY && mv $CERT.new $CERT
-		ro
-	fi
+	cert_ok || new_cert
 	(umask 077; echo "admin:$pw" > $USERS)
 	if [ -s $CERT ] && [ -s $KEY ]; then
 		echo "fingerprint=$(openssl x509 -in $CERT -noout -fingerprint -sha256 | sed 's/.*=//')" > /run/toon/web

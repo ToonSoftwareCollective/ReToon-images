@@ -34,7 +34,8 @@ PKG_FROM=https://github.com/ToonSoftwareCollective/
 pkg_sum() { cat "/mnt/data/$1/.package" 2>/dev/null; }
 run_pkg() {	# app id, install.sh, arguments: its last line is the reason when it fails
 	pid=$1 sh=$2; shift 2
-	TOON_APP=$pid sh "$sh" "$@" > $TMP/pkg.log 2>&1 && return
+	# without our lock: what it starts in the background would keep it
+	TOON_APP=$pid sh "$sh" "$@" > $TMP/pkg.log 2>&1 9>&- && return
 	logger -t toon-apps "$pid: $(tail -n 3 $TMP/pkg.log | tr '\n' ' ')"
 	fail "$(sed -n 's/^install\.sh: //p' $TMP/pkg.log | tail -n 1 | grep . || echo "The program of this app could not be installed.")"
 }
@@ -66,6 +67,11 @@ package() {	# app id: install the program its package.txt points to
 	[ -d "/mnt/data/$1" ] && echo "$psum" > "/mnt/data/$1/.package"
 	ro
 }
+# Kernel lock: released even when an installer is interrupted.
+lock_apps() {
+	exec 9>/run/toon/apps.lock || fail "Cannot lock app installation."
+	flock -n 9 || fail "Another app installation is busy. Try again."
+}
 check_id() {
 	case "$1" in ""|-*|*[!a-z0-9-]*) fail "Not an app name: $1" ;; esac
 }
@@ -86,6 +92,7 @@ list)
 	;;
 install)
 	check_id "$2"
+	lock_apps
 	mkdir -p $TMP
 	$FETCH -o $TMP/index.txt "$SRC/index.txt" ||
 		fail "Could not reach the app catalogue on GitHub. Is this ReToon connected to the internet?"
@@ -106,14 +113,25 @@ install)
 		package "$id"
 	fi
 	rw || fail "Cannot write to the data partition."
-	rm -rf "$APPS/.$id.new" "$APPS/.$id.old"
+	if [ -d "$APPS/.$id.old" ]; then
+		[ -d "$APPS/$id" ] || mv "$APPS/.$id.old" "$APPS/$id" || fail "Could not restore the previous app."
+		[ -d "$APPS/$id" ] && rm -rf "$APPS/.$id.old"
+	fi
+	rm -rf "$APPS/.$id.new"
 	mkdir -p "$APPS/.$id.new"
 	gunzip -c $TMP/app.tar.gz | tar -xf - -o -C "$APPS/.$id.new" 2>/dev/null ||
 		{ rm -rf "$APPS/.$id.new"; fail "Could not unpack the app. Is the data partition full?"; }
 	grep -q "\"id\": *\"$id\"" "$APPS/.$id.new/manifest.json" 2>/dev/null ||
 		{ rm -rf "$APPS/.$id.new"; fail "The app's archive is not right."; }
-	[ -d "$APPS/$id" ] && mv "$APPS/$id" "$APPS/.$id.old"
-	mv "$APPS/.$id.new" "$APPS/$id"
+	if [ -d "$APPS/$id" ]; then
+		mv "$APPS/$id" "$APPS/.$id.old" || fail "Could not keep the previous app."
+	fi
+	if ! mv "$APPS/.$id.new" "$APPS/$id"; then
+		if [ -d "$APPS/.$id.old" ]; then
+			mv "$APPS/.$id.old" "$APPS/$id" || fail "Could not restore the app; its backup is kept in .$id.old."
+		fi
+		fail "Could not put the new app in place. The previous app is kept."
+	fi
 	rm -rf "$APPS/.$id.old" $TMP
 	ro
 	echo "$id $version"
@@ -144,6 +162,7 @@ update)
 	;;
 remove)
 	check_id "$2"
+	lock_apps
 	[ -d "$APPS/$2" ] || fail "No app \"$2\" is installed."
 	if [ -f "$APPS/$2/package.txt" ] && [ -f "/mnt/data/$2/install.sh" ]; then
 		mkdir -p $TMP

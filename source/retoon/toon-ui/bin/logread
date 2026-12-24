@@ -1,0 +1,8 @@
+#!/bin/sh
+# The log, as on other systems: logread, and logread -f to follow it. Here it
+# is the file /var/log/messages (messages.0: the part before it).
+case "$1" in
+-f) exec tail -n 20 -f /var/log/messages ;;
+"") cat /var/log/messages.0 /var/log/messages 2>/dev/null; exit 0 ;;
+*) echo "usage: logread [-f]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Starts the log (syslogd) again: it takes the Toon's name when it starts,
+# and with "Syslog server" chosen under System, Diagnostics, it sends every
+# line there as well (UDP; /var/log/messages stays as it is). At the start
+# from S38toon-hostname, and when that setting is saved.
+CONF=/mnt/data/toon-os/config/logging.conf
+ARGS=/etc/default/syslogd
+val() { sed -n "s/^$1=//p" $CONF 2>/dev/null | tail -n 1; }
+rm -f $ARGS
+host=$(val host) port=$(val port)
+case "$host" in *[!A-Za-z0-9.:-]*) host= ;; *:*) host="[$host]" ;; esac
+case "$port" in ""|*[!0-9]*) port=514 ;; esac
+if [ "$(val mode)" = remote ] && [ -n "$host" ]; then
+	mkdir -p /etc/default
+	echo "SYSLOGD_ARGS=\"-L -R $host:$port\"" > $ARGS
+fi
+exec /etc/init.d/S01syslogd restart

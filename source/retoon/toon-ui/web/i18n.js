@@ -11,6 +11,24 @@ try { LANG = localStorage.lang || 'nl'; } catch (e) { /* private window */ }
 document.documentElement.lang = LANG;
 
 const NL = {
+  'Backup': 'Back-up', 'Download a backup': 'Back-up downloaden', 'Restore a backup…': 'Back-up terugzetten…',
+  'Every setting of this ReToon in one file: pages, WiFi, Home Assistant, MQTT, the thermostat and the installed apps. Keep it safe: the passwords are in it. Not in it are the graphs, and programs that an app brought (install that app again).':
+    'Alle instellingen van deze ReToon in één bestand: pagina\'s, WiFi, Home Assistant, MQTT, de thermostaat en de geïnstalleerde apps. Bewaar het veilig: de wachtwoorden staan erin. Niet erin staan de grafieken, en programma\'s die een app meebracht (installeer die app opnieuw).',
+  'This is not a backup of a ReToon.': 'Dit is geen back-up van een ReToon.', 'No file received': 'Geen bestand ontvangen',
+  'Cannot make the backup': 'Kan de back-up niet maken', 'Cannot read the backup': 'Kan de back-up niet lezen',
+  'An update is busy; try again when it is done': 'Er is een update bezig; probeer het opnieuw als die klaar is',
+  'Put the settings from {0} in place of those on this ReToon? It then restarts. The password of this page can change with it.':
+    'De instellingen uit {0} in de plaats zetten van die op deze ReToon? Hij herstart daarna. Het wachtwoord van deze pagina kan daardoor veranderen.',
+  'The backup is in place. The ReToon restarts.': 'De back-up is teruggezet. De ReToon herstart.',
+  'Diagnostics': 'Diagnostiek', 'Logging': 'Logging', 'Local (temporary)': 'Lokaal (tijdelijk)',
+  'Syslog server (UDP)': 'Syslog-server (UDP)', 'Syslog server': 'Syslog-server', 'Syslog port': 'Syslog-poort',
+  'Download local log': 'Lokaal log downloaden', 'Choose a logging destination': 'Kies een logbestemming',
+  'Use a port from 1 to 65535': 'Gebruik een poort van 1 tot 65535',
+  'Use a syslog hostname or IP address': 'Gebruik een syslog-hostnaam of IP-adres',
+  'Saved. Diagnostics updated; the screen restarts.': 'Opgeslagen. Diagnostiek bijgewerkt; het scherm herstart.',
+  'Off by default: only for finding out why something on the screen does not work. Local: what the screen reports, in memory, gone after a restart of the Toon. Syslog server: that and the Toon\'s whole log, over UDP and not encrypted. The log can contain names of entities and messages of apps. Saving restarts the screen.':
+    'Standaard uit: alleen om uit te zoeken waarom iets op het scherm niet werkt. Lokaal: wat het scherm meldt, in het geheugen, weg na een herstart van de Toon. Syslog-server: dat en het hele log van de Toon, via UDP en niet versleuteld. Het log kan namen van entiteiten en berichten van apps bevatten. Opslaan herstart het scherm.',
+
   'Time synchronisation': 'Tijdsynchronisatie', 'NTP server': 'NTP-server',
   'A hostname or IP address. Leave empty to use pool.ntp.org. Saving restarts time synchronisation.': 'Een hostnaam of IP-adres. Laat leeg om pool.ntp.org te gebruiken. Opslaan herstart de tijdsynchronisatie.',
   'Saved. Time synchronisation restarted.': 'Opgeslagen. Tijdsynchronisatie herstart.',
@@ -171,11 +189,12 @@ const NL = {
   'every hour': 'elk uur', 'every night around 3:00': 'elke nacht rond 3:00', 'every week on Sunday night': 'elke week in de nacht naar zondag',
   'Uses the same schedule as the update of ReToon itself (System, Update and restart): now {0}. The screen restarts after an app is updated, and then says which ones.':
     'Volgt hetzelfde schema als het bijwerken van ReToon zelf (Systeem, Bijwerken en herstarten): nu {0}. Het scherm herstart nadat een app is bijgewerkt en meldt dan welke.',
-  'Uses the same schedule as the update of ReToon itself (System, Update and restart), which is now set to Never: then apps are not updated by themselves either.':
-    'Volgt hetzelfde schema als het bijwerken van ReToon zelf (Systeem, Bijwerken en herstarten), en dat staat nu op Nooit: dan worden ook apps niet vanzelf bijgewerkt.', 'Never': 'Nooit', 'Every hour': 'Elk uur',
+  'Uses the same schedule as the update of ReToon itself (System, Update and restart), which now installs nothing by itself: then apps are not updated by themselves either.':
+    'Volgt hetzelfde schema als het bijwerken van ReToon zelf (Systeem, Bijwerken en herstarten), en dat installeert nu niets vanzelf: dan worden ook apps niet vanzelf bijgewerkt.',
+  'No, only tell me': 'Nee, alleen melden', 'No, and do not look for one': 'Nee, en niet zoeken', 'Every hour': 'Elk uur',
   'Every night (around 3:00)': 'Elke nacht (rond 3:00)', 'Every week (Sunday night)': 'Elke week (zondagnacht)',
-  'An update that is found is installed, and the ReToon then restarts by itself. The screen says so afterwards.':
-    'Een gevonden update wordt geïnstalleerd, en de ReToon herstart daarna vanzelf. Het scherm meldt dat achteraf.',
+  'Every hour, night or week: an update that is found is installed, and the ReToon then restarts by itself; the screen says so afterwards. Only tell me: it looks once a day, and the screen and Home Assistant say when there is one.':
+    'Elk uur, elke nacht of elke week: een gevonden update wordt geïnstalleerd, en de ReToon herstart daarna vanzelf; het scherm meldt dat achteraf. Alleen melden: hij zoekt één keer per dag, en het scherm en Home Assistant melden het als er een is.',
   'Meter adapters': 'Meteradapters', 'Gas': 'Gas', 'Gas flow': 'Gasverbruik nu', 'Heat': 'Warmte',
   'Electricity import (meter sensor)': 'Stroom afgenomen (metersensor)', 'Electricity export (meter sensor)': 'Stroom teruggeleverd (metersensor)',
   'Electricity import tariff 1': 'Stroom afgenomen tarief 1', 'Electricity import tariff 2': 'Stroom afgenomen tarief 2',

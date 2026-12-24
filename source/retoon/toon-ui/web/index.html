@@ -588,7 +588,7 @@
     <p class="hint" id="catalogue-hint">Apps from the ReToon app catalogue. The screen restarts after an app is
     installed, updated or removed.</p>
     <p><button type="button" id="catalogue-fresh">Refresh</button></p>
-    <div class="cards" id="catalogue"></div>
+    <div class="cat-list" id="catalogue"></div>
   </div>
 </section>
 
@@ -685,13 +685,15 @@
       <p class="hint" id="update-text"></p>
       <pre id="update-notes" translate="no" hidden></pre>
       <label>Update by itself <select id="update-auto">
-        <option value="off">Never</option>
+        <option value="notify">No, only tell me</option>
+        <option value="off">No, and do not look for one</option>
         <option value="hourly">Every hour</option>
         <option value="nightly">Every night (around 3:00)</option>
         <option value="weekly">Every week (Sunday night)</option>
       </select></label>
-      <p class="hint">An update that is found is installed, and the ReToon then restarts by itself. The screen says so
-      afterwards.</p>
+      <p class="hint">Every hour, night or week: an update that is found is installed, and the ReToon then restarts by
+      itself; the screen says so afterwards. Only tell me: it looks once a day, and the screen and Home Assistant
+      say when there is one.</p>
       <div class="row">
         <button type="button" id="update-check">Check for update</button>
         <button type="button" class="primary" id="update-install" hidden>Install</button>
@@ -702,6 +704,28 @@
         GitHub) and shows what changed in it. An installed update is used from the next restart.</p>
       </details>
     </div>
+
+    <div class="card" data-col="4">
+      <h2>Backup</h2>
+      <p class="hint">Every setting of this ReToon in one file: pages, WiFi, Home Assistant, MQTT, the thermostat and
+      the installed apps. Keep it safe: the passwords are in it. Not in it are the graphs, and programs that an app
+      brought (install that app again).</p>
+      <div class="row">
+        <button type="button" id="backup-make">Download a backup</button>
+        <button type="button" class="ghost" id="backup-restore">Restore a backup…</button>
+        <input type="file" id="backup-file" accept=".gz,.tgz,application/gzip" hidden>
+      </div>
+    </div>
+
+    <form id="f-logging" class="card" data-col="4">
+      <h2>Diagnostics</h2>
+      <label>Logging <select name="mode"><option value="off">Off</option><option value="local">Local (temporary)</option><option value="remote">Syslog server (UDP)</option></select></label>
+      <label data-log-remote hidden>Syslog server <input name="host" maxlength="253" autocapitalize="none" spellcheck="false"></label>
+      <label data-log-remote hidden>Syslog port <input name="port" type="number" min="1" max="65535" value="514"></label>
+      <button class="primary" type="submit">Save</button>
+      <a id="diagnostics-log" href="cgi-bin/api/diagnostics/log" download="retoon-diagnostics.txt" hidden>Download local log</a>
+      <p class="hint">Off by default: only for finding out why something on the screen does not work. Local: what the screen reports, in memory, gone after a restart of the Toon. Syslog server: that and the Toon's whole log, over UDP and not encrypted. The log can contain names of entities and messages of apps. Saving restarts the screen.</p>
+    </form>
   </div>
 </section>
 </main>

@@ -124,7 +124,7 @@ int job_run(char *const argv[], job_cb cb, void *user)
 		setpgid(0, 0);
 		dup2(null, 0);
 		dup2(p[1], 1);
-		dup2(null, 2);
+		if (!getenv("RETOON_DIAGNOSTICS")) dup2(null, 2);
 		for (int fd = 3; fd < 64; fd++)
 			close(fd);
 		execv(argv[0], argv);

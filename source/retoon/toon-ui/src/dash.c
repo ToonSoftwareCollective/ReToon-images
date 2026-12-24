@@ -51,7 +51,7 @@ struct card {
 };
 
 static lv_obj_t *bar, *nav, *content, *wifi_icon, *ha_icon, *mqtt_icon;
-static lv_obj_t *nav_wifi, *nav_ha, *nav_mqtt, *clock_lbl;
+static lv_obj_t *nav_wifi, *nav_ha, *nav_mqtt, *nav_update, *clock_lbl;
 static lv_obj_t *views[MAX_VIEWS], *navbtn[MAX_VIEWS];
 /* "subview": true, as in Home Assistant: not in the navigation bar, opened
    from a card (tap_action navigate), and skipped by a swipe */
@@ -424,6 +424,8 @@ static void fmt_state(struct entity *e, const char *domain, char *out, size_t le
 		snprintf(out, len, "%s", tr(why ? why : !strcmp(s, "unknown") ? "Unknown" : "Unavailable"));
 		return;
 	}
+	if (dc && !strcmp(dc, "timestamp") && moment_text(s, out, len))
+		return;
 	v = strtod(s, &end);
 	if (end != s && !*end) {
 		snprintf(out, len, unit ? "%s %s" : "%s", fmt_number(e, s, v), unit);
@@ -3142,7 +3144,7 @@ static void gauge_update(struct card *c, struct entity *e)
 	}
 }
 
-static lv_obj_t *make_card(lv_obj_t *parent, cJSON *cfg, int w)
+static lv_obj_t *make_card_of(lv_obj_t *parent, cJSON *cfg, int w)
 {
 	const char *type, *ent;
 	lv_obj_t *o;
@@ -3203,6 +3205,136 @@ static lv_obj_t *make_card(lv_obj_t *parent, cJSON *cfg, int w)
 	if (ent)
 		return tile(parent, cfg, ent, w);
 	return unsupported(parent, type, w);
+}
+
+/*
+ * Cards that show only under conditions, as in Home Assistant: "visibility"
+ * on any card, or a "conditional" card with "conditions" and "card". All of
+ * the list have to hold: state (also without "condition") with "state" or
+ * "state_not", one value or a list; numeric_state with "above" and "below";
+ * and, or, not with "conditions". Others (screen, user, time) are taken as
+ * true. In a grid the place of a hidden card stays empty.
+ */
+struct cond {
+	cJSON *list;
+	lv_obj_t *o;
+};
+
+static bool cond_value(cJSON *v, const char *s)
+{
+	cJSON *it;
+	char num[32];
+
+	if (cJSON_IsArray(v)) {
+		cJSON_ArrayForEach(it, v)
+			if (cond_value(it, s))
+				return true;
+		return false;
+	}
+	if (cJSON_IsNumber(v)) {
+		snprintf(num, sizeof(num), "%g", v->valuedouble);
+		return !strcmp(num, s);
+	}
+	if (cJSON_IsBool(v))		/* YAML reads on and off as these */
+		return !strcmp(s, cJSON_IsTrue(v) ? "on" : "off");
+	return cJSON_IsString(v) && !strcmp(v->valuestring, s);
+}
+
+static bool cond_all(cJSON *list);
+
+static bool cond_ok(cJSON *c)
+{
+	const char *kind = jstr(c, "condition"), *id = jstr(c, "entity"), *s;
+	cJSON *sub = cJSON_GetObjectItemCaseSensitive(c, "conditions"), *v, *it;
+	struct entity *e;
+
+	if (kind && !strcmp(kind, "and"))
+		return cond_all(sub);
+	if (kind && !strcmp(kind, "not"))
+		return !cond_all(sub);
+	if (kind && !strcmp(kind, "or")) {
+		cJSON_ArrayForEach(it, sub)
+			if (cond_ok(it))
+				return true;
+		return !cJSON_GetArraySize(sub);
+	}
+	if (!id || (kind && strcmp(kind, "state") && strcmp(kind, "numeric_state")))
+		return true;
+	e = ent_get(id);
+	s = e && e->state ? e->state : "unavailable";
+	if (kind && !strcmp(kind, "numeric_state")) {
+		char *end;
+		double d = strtod(s, &end);
+
+		if (end == s || *end)
+			return false;
+		v = cJSON_GetObjectItemCaseSensitive(c, "above");
+		if (cJSON_IsNumber(v) && d <= v->valuedouble)
+			return false;
+		v = cJSON_GetObjectItemCaseSensitive(c, "below");
+		return !cJSON_IsNumber(v) || d < v->valuedouble;
+	}
+	if ((v = cJSON_GetObjectItemCaseSensitive(c, "state")) && !cond_value(v, s))
+		return false;
+	v = cJSON_GetObjectItemCaseSensitive(c, "state_not");
+	return !v || !cond_value(v, s);
+}
+
+static bool cond_all(cJSON *list)
+{
+	cJSON *it;
+
+	cJSON_ArrayForEach(it, list)
+		if (!cond_ok(it))
+			return false;
+	return true;
+}
+
+static void cond_update(void *user)
+{
+	struct cond *k = user;
+
+	if (cond_all(k->list))
+		lv_obj_remove_flag(k->o, LV_OBJ_FLAG_HIDDEN);
+	else
+		lv_obj_add_flag(k->o, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void cond_bind(cJSON *list, struct cond *k)
+{
+	cJSON *it;
+
+	cJSON_ArrayForEach(it, list) {
+		const char *id = jstr(it, "entity");
+
+		if (id)
+			ent_bind(id, cond_update, k);
+		cond_bind(cJSON_GetObjectItemCaseSensitive(it, "conditions"), k);
+	}
+}
+
+static void cond_free(lv_event_t *ev)
+{
+	free(lv_event_get_user_data(ev));
+}
+
+static lv_obj_t *make_card(lv_obj_t *parent, cJSON *cfg, int w)
+{
+	lv_obj_t *o = make_card_of(parent, cfg, w);
+	const char *type = jstr(cfg, "type");
+	cJSON *list = cJSON_GetObjectItemCaseSensitive(cfg, "visibility");
+	struct cond *k;
+
+	if (!cJSON_IsArray(list) && type && !strcmp(type, "conditional"))
+		list = cJSON_GetObjectItemCaseSensitive(cfg, "conditions");
+	if (!o || !cJSON_IsArray(list) || !cJSON_GetArraySize(list) || !(k = calloc(1, sizeof(*k))))
+		return o;
+	k->list = list;
+	k->o = o;
+	lv_obj_add_event_cb(o, cond_free, LV_EVENT_DELETE, k);
+	cond_bind(list, k);
+	cond_update(k);
+	return o;
 }
 
 /*
@@ -4311,6 +4443,11 @@ static void layout_navigation(void)
 	lv_obj_align(nav_mqtt, LV_ALIGN_RIGHT_MID, -offset, 0);
 	if (mqtt)
 		offset += S(60);
+	/* only while there is a newer ReToon */
+	nav_show(nav_update, update_waiting());
+	lv_obj_align(nav_update, LV_ALIGN_RIGHT_MID, -offset, 0);
+	if (update_waiting())
+		offset += S(52);
 	lv_obj_set_width(nav, SCREEN_W - offset - S(4));
 }
 
@@ -4498,6 +4635,7 @@ void dash_load(void)
 
 static void on_wifi(lv_event_t *ev) { (void)ev; wifi_open(false); }
 static void on_info(lv_event_t *ev) { (void)ev; info_open(); }
+static void on_update(lv_event_t *ev) { (void)ev; update_open(); }
 
 static void tick_clocks(lv_obj_t *o, const char *hm, const char *date)
 {
@@ -4551,6 +4689,8 @@ void dash_poll(void)
 	if (dimpage && !lv_obj_has_flag(dimpage, LV_OBJ_FLAG_HIDDEN))
 		tick_clocks(dimpage, tm.tm_year > 120 ? hm : "--:--", tm.tm_year > 120 ? date : "");
 
+	if (lv_obj_has_flag(nav_update, LV_OBJ_FLAG_HIDDEN) == !!update_waiting())
+		layout_navigation();
 	sig = wifi_signal();
 	if (!wifi_connected()) {
 		set_text(wifi_icon, mdi("mdi:wifi-off", "x"));
@@ -4620,6 +4760,12 @@ void dash_init(lv_obj_t *parent)
 	lv_obj_set_style_pad_hor(mqtt_icon, S(5), 0);
 	lv_obj_set_style_pad_ver(mqtt_icon, 2, 0);
 	lv_obj_center(mqtt_icon);
+
+	b = nav_update = box(bar, S(50), BAR_H);
+	lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_add_event_cb(b, on_update, LV_EVENT_CLICKED, NULL);
+	lv_obj_center(text(b, i_mid, C_ACCENT, mdi("mdi:update", "u")));
 
 	content = box(parent, SCREEN_W, SCREEN_H - BAR_H);
 	lv_obj_set_pos(content, 0, 0);

@@ -1158,7 +1158,7 @@ async function showImport(board) {
 
 // Until the Toon has sent its settings, the fields say so and cannot be
 // used: the grey example values looked like the real ones.
-const loading = [...document.querySelectorAll(['#f-ha', '#f-mqtt', '#f-broker', '#f-ui', '#f-off', '#f-theme', '#f-home', '#f-name', '#f-ntp', '#f-boot', '#f-web', '#f-zwave', '#f-esphome', '#f-radio', '#f-sound']
+const loading = [...document.querySelectorAll(['#f-ha', '#f-mqtt', '#f-broker', '#f-ui', '#f-off', '#f-theme', '#f-home', '#f-name', '#f-ntp', '#f-logging', '#f-boot', '#f-web', '#f-zwave', '#f-esphome', '#f-radio', '#f-sound']
   .map(f => `${f} input, ${f} select, ${f} textarea, ${f} button`).join())].filter(f => !f.disabled);
 for (const f of loading) {
   f.disabled = true;
@@ -1212,6 +1212,10 @@ async function loadSettings() {
   nm.value = s.own_hostname || '';
   nm.placeholder = s.default_hostname;
   $('#f-ntp').server.value = s.ntp_server || '';
+  const log = $('#f-logging');
+  log.mode.value = s.log_mode || 'off'; log.host.value = s.log_host || ''; log.port.value = s.log_port || '514';
+  $('#diagnostics-log').hidden = s.log_mode !== 'local';
+  loggingFields();
   $('#f-boot').autoboot.checked = s.autoboot === '1';
   $('#rootpw-state').textContent = s.root_pw_own ? 'You have set your own password.' : 'The password is still the standard one, "toon".';
   const web = $('#f-web');
@@ -1232,7 +1236,7 @@ async function loadSettings() {
     if (zused) zbox.append(zrow('Client', s.zwave_client));
   }
   drawMeters(s);
-  $('#update-auto').value = ['hourly', 'nightly', 'weekly'].includes(s.update_auto) ? s.update_auto : 'off';
+  $('#update-auto').value = ['off', 'hourly', 'nightly', 'weekly'].includes(s.update_auto) ? s.update_auto : 'notify';
   $('#apps-auto').checked = s.apps_auto === 1;
   appsAutoHint();
   const zk = (s.zwave_keys || '').trim().split(/\s+/), names = { S0: 'S0 (legacy)', S2U: 'S2 unauthenticated', S2A: 'S2 authenticated', S2C: 'S2 access control' };
@@ -1380,7 +1384,7 @@ function appsAutoHint() {
   const when = { hourly: 'every hour', nightly: 'every night around 3:00', weekly: 'every week on Sunday night' }[$('#update-auto').value];
   $('#apps-auto-hint').textContent = when ?
     T`Uses the same schedule as the update of ReToon itself (System, Update and restart): now ${T(when)}. The screen restarts after an app is updated, and then says which ones.` :
-    T('Uses the same schedule as the update of ReToon itself (System, Update and restart), which is now set to Never: then apps are not updated by themselves either.');
+    T('Uses the same schedule as the update of ReToon itself (System, Update and restart), which now installs nothing by itself: then apps are not updated by themselves either.');
 }
 $('#apps-auto').onchange = async ev => {
   try { await api('settings/apps-update', lines({ on: ev.target.checked ? 1 : 0 })); say('Saved', 'ok'); } catch (e) { fail(e); }
@@ -1469,6 +1473,17 @@ $('#f-broker').onsubmit = async ev => {
   const f = ev.target, o = { lan: f.lan.checked ? '1' : '0', username: f.username.value.trim() };
   if (f.password.value) o.password = f.password.value; else o.keep_password = 1;
   try { await api('settings/broker', lines(o)); f.password.value = ''; say('Saved', 'ok'); setTimeout(loadSettings, 2500); } catch (e) { fail(e); }
+};
+function loggingFields() {
+  const remote = $('#f-logging').mode.value === 'remote';
+  document.querySelectorAll('#f-logging [data-log-remote]').forEach(label => { label.hidden = !remote; });
+}
+$('#f-logging').mode.onchange = loggingFields;
+$('#f-logging').onsubmit = async ev => {
+  ev.preventDefault(); const f = ev.target;
+  try { await api('settings/logging', lines({ mode: f.mode.value, host: f.host.value.trim(), port: f.port.value }));
+    say('Saved. Diagnostics updated; the screen restarts.', 'ok'); setTimeout(loadSettings, 2500);
+  } catch (e) { fail(e); }
 };
 $('#f-ntp').onsubmit = async ev => {
   ev.preventDefault();
@@ -2073,6 +2088,28 @@ $('#f-rootpw').onsubmit = async ev => {
     say('Changed', 'ok');
   } catch (e) { fail(e); }
 };
+/* all settings in one file, and back */
+$('#backup-make').onclick = async ev => {
+  const b = ev.currentTarget;
+  b.disabled = true;
+  try {
+    const url = URL.createObjectURL(await (await api('backup')).blob());
+    const d = new Date(), two = n => String(n).padStart(2, '0');
+    const a = el('a', { href: url, download: `retoon-${lastSettings.hostname || 'toon'}-${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}.tar.gz` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) { fail(e); }
+  b.disabled = false;
+};
+$('#backup-restore').onclick = () => $('#backup-file').click();
+$('#backup-file').onchange = async ev => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (!f) return;
+  if (f.size > 4000000) return fail(new Error(T('This is not a backup of a ReToon.')));
+  if (!confirm(T`Put the settings from ${f.name} in place of those on this ReToon? It then restarts. The password of this page can change with it.`)) return;
+  try { await api('restore', f); say('The backup is in place. The ReToon restarts.', 'ok'); } catch (e) { fail(e); }
+};
 $('#factory').onclick = async () => {
   if (!confirm(T('Remove ALL settings of this ReToon and restart it? This cannot be undone.'))) return;
   if (prompt(T('Type RESET to go back to factory defaults.')) !== 'RESET') return;
@@ -2491,19 +2528,36 @@ async function drawApps(fresh) {
   $('#catalogue').dataset.done = '1';
   const hint = got.error ? got.error :
     !more.length ? 'Every app in the catalogue is installed.' : '';
-  $('#catalogue').replaceChildren(hint ? el('p', { className: 'hint', textContent: hint }) : '', ...more.map(c => {
+  /* a list: name and one line each; a tap opens what it is, by whom and what
+     it may do, with the one button to install it */
+  const first = t => (/^.*?[.!?](?=\s|$)/s.exec(t || '') || [t || ''])[0].replace(/[.]$/, '');
+  more.sort((a, b) => a.name.localeCompare(b.name));
+  const rows = more.map(c => {
     const b = el('button', { className: 'primary', type: 'button', textContent: 'Install' });
     if (c.api > level) Object.assign(b, { disabled: true, textContent: 'Needs a newer ReToon' });
     else b.onclick = appAction('install', c.id, c.name, b, c.program);
-    return el('div', { className: 'card' },
-      el('h2', { textContent: `${c.name} ` }, el('small', { textContent: c.version })),
-      el('p', { className: 'hint', textContent: c.description }),
-      el('p', { className: 'hint', textContent: T`By ${c.author}` }),
+    const more = el('div', { className: 'cat-more', hidden: true },
+      el('p', { textContent: c.description }),
+      el('p', { className: 'hint' }, el('span', { textContent: T`By ${c.author}` }), ` · ${c.version}`),
       appServices(c.services),
       appCameras(c.cameras),
       c.program ? el('p', { className: 'hint', textContent: T`Installs a program of its own on the Toon (${(c.program / 1e6).toFixed(1)} MB)` }) : '',
       b);
-  }));
+    const head = el('button', { type: 'button', className: 'cat-head' },
+      el('b', { textContent: c.name, translate: false }), el('span', { textContent: c.summary || first(c.description) }));
+    head.setAttribute('aria-expanded', 'false');
+    head.onclick = () => {
+      const open = more.hidden;
+      for (const r of rows) {
+        r.classList.toggle('open', open && r === row);
+        r.lastChild.hidden = !(open && r === row);
+        r.firstChild.setAttribute('aria-expanded', String(open && r === row));
+      }
+    };
+    const row = el('div', { className: 'cat-row' }, head, more);
+    return row;
+  });
+  $('#catalogue').replaceChildren(hint ? el('p', { className: 'hint', textContent: hint }) : '', ...rows);
 }
 
 /* what an app may do in Home Assistant (the manifest's "services", level 7) */
@@ -2660,7 +2714,7 @@ async function loadConnStatus() {
 }
 
 /* a Save button lights up only when its form has changes */
-const ARMED = ['#f-ui', '#f-off', '#f-theme', '#f-home', '#f-mqtt', '#f-broker', '#f-zwave', '#f-esphome', '#f-radio', '#f-boot', '#f-name', '#f-ntp', '#f-sound', '#f-web'];
+const ARMED = ['#f-ui', '#f-off', '#f-theme', '#f-home', '#f-mqtt', '#f-broker', '#f-zwave', '#f-esphome', '#f-radio', '#f-boot', '#f-name', '#f-ntp', '#f-logging', '#f-sound', '#f-web'];
 let lastForm = null;
 function armForms() {
   for (const id of ARMED) {

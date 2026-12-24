@@ -175,3 +175,17 @@ input[type=color] { display:block; width:56px; height:32px; padding:2px; cursor:
 /* the "location" app setting: a map */
 .loc-map { height: 300px; border-radius: 8px; margin: 6px 0; background: #1b2230; }
 .loc-map .leaflet-control-attribution { font-size: 10px; }
+/* the apps that can be installed: a line each, opened by a tap */
+.cat-list { max-width:900px; background:var(--panel); border-radius:12px; overflow:hidden; }
+.cat-list > .hint { margin:0; padding:14px 16px; }
+.cat-row + .cat-row { border-top:1px solid var(--hi); }
+.cat-row.open { background:var(--card); }
+.cat-head { display:flex; align-items:baseline; gap:12px; width:100%; padding:12px 16px; border:0; border-radius:0; background:none; color:var(--text); text-align:left; font:inherit; cursor:pointer; }
+.cat-head:hover { background:var(--card); filter:none; }
+.cat-head b { flex:0 0 150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cat-head span { flex:1; min-width:0; color:var(--muted); font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cat-head::after { content:"›"; color:var(--muted); transition:transform .15s; }
+.cat-row.open .cat-head::after { transform:rotate(90deg); }
+.cat-row.open .cat-head span { visibility:hidden; }
+.cat-more { padding:0 16px 16px; max-width:680px; } .cat-more p:first-child { margin:0 0 8px; }
+@media (max-width:560px) { .cat-head { flex-wrap:wrap; gap:0 12px; } .cat-head b { flex:1; } .cat-head span { order:3; flex:0 0 100%; } .cat-row.open .cat-head span { display:none; } }

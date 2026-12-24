@@ -863,6 +863,7 @@ void local_init(void)
 	bus_watch("boiler");
 	bus_watch("opentherm");
 	bus_watch("meter");
+	bus_watch("update");
 	bus_on("retoon/+", on_state);
 	for (size_t i = 0; i < sizeof(defs) / sizeof(defs[0]); i++) {
 		if (absent(defs[i].id))
