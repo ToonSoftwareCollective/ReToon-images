@@ -263,8 +263,9 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, 
 {
 	lv_obj_t *l = lv_label_create(parent);
 
-	lv_label_set_text(l, s);
+	lv_label_set_text(l, "");	/* neither default text nor icon text in the wrong font */
 	lv_obj_set_style_text_font(l, font, 0);
+	lv_label_set_text(l, s);
 	lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
 	return l;
 }
