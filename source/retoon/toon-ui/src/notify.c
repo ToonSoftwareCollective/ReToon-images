@@ -28,6 +28,10 @@
  *                    in the popup (always a popup then), fetched once over
  *                    the Toon's own connection when it opens and freed when
  *                    it closes. An app only for a camera its manifest lists.
+ *   stream           true: show MJPEG from the camera while the popup is open
+ *   fps              stream decode limit, 1..10 (default 2); use a small substream
+ *   every            refresh snapshots every 2..3600 seconds; 0 (default): once.
+ *                    Ignored with stream; fps does not limit incoming traffic.
  *
  * A "{s}" in the title or message shows the seconds left until it goes by
  * itself (a timeout), counting down: "Restart in {s} s".
@@ -59,7 +63,8 @@ struct note {
 	char title[96], message[480], icon[64], tag[64], sound[160], camera[128];
 	char buttons[MAX_BUTTONS][32];
 	int nbuttons, level, timeout, volume;
-	bool popup;
+	int every, fps;
+	bool popup, stream;
 	notify_cb cb;		/* an app's: told once, at the end */
 	void *user;
 	uint32_t until;		/* 0: stays */
@@ -456,10 +461,11 @@ static void show_popup(void)
 		lv_obj_set_width(l, LV_PCT(100));
 	}
 
-	/* the camera's snapshot: 16:9 in the width of the card, a grey area
+	/* the camera's picture: 16:9 in the width of the card, a grey area
 	   until it is in */
 	if (n->camera[0]) {
-		lv_obj_t *pic = apps_camera_picture(card, n->camera, w - 2 * S(28), S(288));
+		lv_obj_t *pic = apps_camera_picture(card, n->camera, w - 2 * S(28), S(288),
+					     n->stream, n->fps, n->every);
 
 		if (pic) {
 			lv_obj_set_style_bg_color(pic, lv_color_hex(C_CARD_HI), 0);
@@ -540,6 +546,20 @@ static void drop_tag(const char *tag)
 		}
 }
 
+/* Use el.image's option names, with a lower default stream rate. */
+static void camera_options(struct note *n, const cJSON *o)
+{
+	cJSON *v;
+
+	n->stream = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "stream"));
+	n->fps = 2;
+	if (cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(o, "fps")))
+		n->fps = LV_CLAMP(1, v->valueint, 10);
+	n->every = 0;
+	if (!n->stream && cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(o, "every")) && v->valueint > 0)
+		n->every = LV_CLAMP(2, v->valueint, 3600);
+}
+
 bool notify_show(const char *json, notify_cb cb, void *user)
 {
 	cJSON *o = cJSON_Parse(json), *v;
@@ -566,6 +586,7 @@ bool notify_show(const char *json, notify_cb cb, void *user)
 	str(o, "tag", n->tag, sizeof(n->tag));
 	str(o, "sound", n->sound, sizeof(n->sound));
 	str(o, "camera", n->camera, sizeof(n->camera));
+	camera_options(n, o);
 	str(o, "level", buf, sizeof(buf));
 	n->level = !strcmp(buf, "alert") ? L_ALERT : !strcmp(buf, "warning") ? L_WARNING : L_INFO;
 	str(o, "style", style, sizeof(style));
