@@ -581,6 +581,7 @@ static JSValue js_icon(JSContext *ctx, JSValueConst this, int argc, JSValueConst
 	if (!p)
 		return JS_UNDEFINED;
 	l = lv_label_create(p);
+	lv_label_set_text(l, "");	/* the default Text is not in the icon font */
 	v = JS_IsObject(opts) ? JS_GetPropertyStr(ctx, opts, "size") : JS_UNDEFINED;
 	if (JS_IsString(v))
 		sz = JS_ToCString(ctx, v);
@@ -1690,6 +1691,7 @@ lv_obj_t *apps_card(lv_obj_t *parent, cJSON *cfg, int w)
 		/* expand arrows in the top right corner: a tap opens the app's screen */
 		lv_obj_t *more = lv_label_create(root);
 
+		lv_label_set_text(more, "");
 		lv_obj_set_style_text_font(more, i_tiny, 0);
 		lv_obj_set_style_text_color(more, lv_color_hex(C_MUTED), 0);
 		lv_label_set_text(more, mdi("mdi:arrow-expand", "+"));
