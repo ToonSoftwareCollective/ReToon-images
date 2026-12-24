@@ -1,0 +1,8 @@
+#!/bin/sh
+# wait-link <interface> <seconds>: until it is connected (WiFi: to the access
+# point), so that the first question for an address already gets through.
+n=0
+while [ "$(cat /sys/class/net/$1/operstate 2>/dev/null)" != up ] && [ $n -lt $(($2 * 4)) ]; do
+	sleep 0.25; n=$((n + 1))
+done
+exit 0

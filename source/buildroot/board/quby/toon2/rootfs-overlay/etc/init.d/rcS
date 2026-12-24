@@ -1,0 +1,25 @@
+#!/bin/sh
+# Start all init scripts, S01 to S99, but the screen as early as it can: after
+# S39 come the ones in "first": the network (it goes on in the background),
+# the Toon's own broker, the screen, room temperature and thermostat. The
+# others wait until there is a network, or 12 seconds: on a Toon 1 all at the
+# same time kept the WiFi from connecting for 20 seconds.
+# The names stay as they are: the web interface and toon-watchd use them.
+INIT=/etc/init.d
+FIRST=$(cat $INIT/first 2>/dev/null)
+
+mkdir -p /run/network
+/sbin/ifup lo		# the broker listens on it
+for i in $INIT/S[0-3]??*; do
+	[ -f "$i" ] && "$i" start
+done
+for s in $FIRST; do
+	[ -f "$INIT/$s" ] && "$INIT/$s" start
+done
+n=0
+while [ ! -e /run/network/up ] && [ $n -lt 24 ]; do sleep 0.5; n=$((n + 1)); done
+for i in $INIT/S[4-9]??*; do
+	[ -f "$i" ] || continue
+	case " $(echo $FIRST) " in *" ${i##*/} "*) continue ;; esac
+	"$i" start
+done

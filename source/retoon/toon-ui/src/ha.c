@@ -983,7 +983,7 @@ void ha_poll(void)
 	dbg_check(now);
 	pending_expire(now);
 	if (st == H_IDLE) {
-		if ((int32_t)(now - t_retry) >= 0 && !job_run(token_cmd, on_token, NULL))
+		if ((int32_t)(now - t_retry) >= 0 && net_ready() && !job_run(token_cmd, on_token, NULL))
 			st = H_TOKEN;
 		return;
 	}

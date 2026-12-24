@@ -1,0 +1,49 @@
+#!/bin/sh
+# The network, in the background: looking for a cable that is not there takes
+# 6 seconds and WiFi as long, and nothing that starts after this waits for
+# it. /run/network/up is there once there is
+# an address, or after 40 seconds without one.
+STATE=/run/ifstate
+case "$1" in
+  start)
+	mkdir -p /run/network
+	rm -f /run/network/up
+	/sbin/ifup lo 2>/dev/null
+	(
+		ifs=$(sed -n 's/^auto  *//p' /etc/network/interfaces | grep -vx lo)
+		# WiFi first, a little ahead of the other programs: switching the
+		# cable's port on keeps the whole network busy for 4 to 8 seconds
+		for i in $ifs; do
+			[ $i = wlan0 ] && nice -n -5 /sbin/ifup wlan0 &
+		done
+		if grep -q '^[^#]*network *=' /etc/wpa_supplicant.conf 2>/dev/null; then
+			case " $(echo $ifs) " in *" eth0 "*) /etc/network/wait-link wlan0 10 ;; esac
+		fi
+		for i in $ifs; do
+			[ $i = wlan0 ] || /sbin/ifup $i &
+		done
+		n=0
+		while [ $n -lt 80 ]; do
+			ip -4 addr show scope global | grep -q inet && break
+			sleep 0.5; n=$((n + 1))
+		done
+		touch /run/network/up
+		wait
+		# two that end at the same moment can lose one's line, and ifdown
+		# would then leave it alone
+		for i in $ifs; do grep -q "^$i=" $STATE 2>/dev/null || echo "$i=$i" >> $STATE; done
+	) >/dev/null 2>&1 </dev/null &
+	;;
+  stop)
+	rm -f /run/network/up
+	/sbin/ifdown -a
+	;;
+  restart|reload)
+	"$0" stop
+	"$0" start
+	;;
+  *)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+esac
+exit 0

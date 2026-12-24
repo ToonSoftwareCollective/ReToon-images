@@ -295,6 +295,8 @@ static void list_scripts(void)
 {
 	DIR *d = opendir("/etc/init.d");
 	struct dirent *e;
+	char line[32];
+	FILE *f;
 
 	while (d && (e = readdir(d)) && nscripts < 64)
 		if (e->d_name[0] == 'S' && isdigit((unsigned char)e->d_name[1]) &&
@@ -303,6 +305,21 @@ static void list_scripts(void)
 	if (d)
 		closedir(d);
 	qsort(scripts, nscripts, sizeof(scripts[0]), by_name);
+	/* rcS runs those up to S39 in order, then the ones in "first" */
+	f = fopen("/etc/init.d/first", "r");
+	if (f) {
+		int n = 0;
+
+		while (n < nscripts && strcmp(scripts[n], "S40") < 0)
+			n++;
+		while (n < 64 && fgets(line, sizeof(line), f)) {
+			line[strcspn(line, "\n")] = 0;
+			if (line[0] == 'S')
+				strcpy(scripts[n++], line);
+		}
+		fclose(f);
+		nscripts = n;
+	}
 	for (int i = 0; i < nscripts; i++)
 		if (strstr(scripts[i], END_SCRIPT)) {
 			nscripts = i + 1;

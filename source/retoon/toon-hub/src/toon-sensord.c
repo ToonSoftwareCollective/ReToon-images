@@ -10,10 +10,10 @@
  *   estimate = 0.02199902 x^2 + 1.62213512 x + 1.80295257
  *
  * That fit is for a dimmed screen (10 %). A bright one warms the primary
- * sensor more than the pair shows: measured at 100 % for 2.5 hours +2.06
- * degrees. It comes and goes through the panel and then the housing: two
- * time constants in a row, 420 and 180 s. So the backlight above 10 %,
- * smoothed with those, is taken off as well.
+ * sensor more than the pair shows: measured at 100 % +1.75 to 2.06 degrees
+ * (three times), at 50 % +0.8. It comes and goes through the panel and then
+ * the housing: two time constants in a row, 420 and 180 s. So the backlight
+ * above 10 %, smoothed with those, is taken off as well.
  *
  * Relative humidity is then restated for the estimated temperature. Readings
  * are smoothed over a few samples. Light comes from the
@@ -439,7 +439,7 @@ static void heat_keep(const struct heat *h)
 
 /* Toon 2: what a screen brighter than the dimmed 10 % adds to the estimate */
 #define T2_BRIGHT_BASE	0.10
-#define T2_K_BRIGHT	2.29	/* degrees at 100 %, per unit above the base */
+#define T2_K_BRIGHT	2.10	/* degrees at 100 %, per unit above the base */
 static const struct tcorr corr_toon2 = { .name = "toon2", .tau_on = 180, .tau_bright = 420 };	/* tau_on: the second step */
 
 static double toon2_screen_warmth(double *kept)

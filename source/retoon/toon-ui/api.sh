@@ -172,7 +172,9 @@ case "$REQUEST_METHOD $PATH_INFO" in
 "GET /apps/catalogue")
 	# what the app catalogue offers, and the app level this ReToon has
 	tmp=/tmp/toon-apps.$$
-	if ! toon-apps list > $tmp 2> $tmp.err; then
+	fresh=
+	[ "$QUERY_STRING" = fresh ] && fresh=fresh	# the Refresh button
+	if ! toon-apps list $fresh > $tmp 2> $tmp.err; then
 		msg=$(cat $tmp.err); rm -f $tmp $tmp.err
 		fail "$msg" "502 Bad Gateway"
 	fi

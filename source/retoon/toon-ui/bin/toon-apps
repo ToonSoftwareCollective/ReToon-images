@@ -1,7 +1,7 @@
 #!/bin/sh
 # Apps from the ReToon app catalogue (ToonSoftwareCollective/ReToon-apps),
 # for the web interface:
-#   toon-apps list            print the catalogue (index.json)
+#   toon-apps list [fresh]    print the catalogue (index.json); fresh: not the kept one
 #   toon-apps install <id>    install the catalogue's version of an app (also
 #                             to update it); its settings are kept
 #   toon-apps remove <id>     remove an app and its settings
@@ -75,7 +75,7 @@ list)
 	# kept for 10 minutes: fetching it takes seconds on a Toon 1, and the web
 	# page asks each time the Apps tab opens (install and update fetch anew)
 	cache=/tmp/toon-apps-index.json
-	if [ -s $cache ] && [ -n "$(find $cache -mmin -10 2>/dev/null)" ]; then
+	if [ "$2" != fresh ] && [ -s $cache ] && [ -n "$(find $cache -mmin -10 2>/dev/null)" ]; then
 		cat $cache
 		exit 0
 	fi
@@ -153,9 +153,10 @@ remove)
 	rw || fail "Cannot write to the data partition."
 	rm -rf "$APPS/$2" "$CONF/$2.json"
 	ro
+	rm -f /tmp/toon-apps-index.json	# the page shows what can be installed now
 	;;
 *)
-	echo "usage: $0 list | install <id> | remove <id> | update" >&2
+	echo "usage: $0 list [fresh] | install <id> | remove <id> | update" >&2
 	exit 2
 	;;
 esac

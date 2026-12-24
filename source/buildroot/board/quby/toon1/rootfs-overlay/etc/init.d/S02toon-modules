@@ -19,8 +19,9 @@ case "$1" in
 	if [ -n "$wifi" ] || [ -d /sys/module/r92su ]; then
 		wifi="$wifi aes_generic ctr ccm"
 	fi
-	for m in ipv6 $wifi usb-storage sd_mod vfat exfat nls_cp437 \
-		 nls_utf8 cdc-acm ftdi_sio cp210x ch341; do
+	# memory sticks, serial adapters and sound: S53toon-usb-modules and
+	# S52toon-audio, after the screen
+	for m in ipv6 $wifi; do
 		modprobe -q $m || echo "S02toon-modules: no $m" >&2
 	done
 	# The Marvell 88W8801 stick (1286:2049/204a) is called mlan0 by its

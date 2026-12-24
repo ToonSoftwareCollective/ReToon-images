@@ -51,6 +51,34 @@ static void local_ip(char *out, size_t len)
 
 void wifi_ip(char *out, size_t len) { local_ip(out, len); }
 
+/* The screen starts before the network is up: what goes out (Home Assistant,
+   the apps' fetches) waits for the first address, WiFi or cable, but not for
+   ever. Once true it stays true: later on each has its own retries. */
+bool net_ready(void)
+{
+	static bool ready;
+	static uint32_t t_first, t_look;
+	uint32_t now = now_ms();
+	struct ifaddrs *ifa, *i;
+
+	if (ready)
+		return true;
+	if (!t_first)
+		t_first = now ? now : 1;
+	else if (now - t_look < 300)
+		return false;
+	t_look = now;
+	if (now - t_first > 30000)
+		return ready = true;
+	if (getifaddrs(&ifa))
+		return false;
+	for (i = ifa; i; i = i->ifa_next)
+		if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && strcmp(i->ifa_name, "lo"))
+			ready = true;
+	freeifaddrs(ifa);
+	return ready;
+}
+
 static void read_state(void)
 {
 	char buf[256];

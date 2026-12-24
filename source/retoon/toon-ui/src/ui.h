@@ -190,6 +190,7 @@ void wifi_init(void);
 void wifi_poll(void);
 void wifi_open(bool automatic);
 bool wifi_connected(void);
+bool net_ready(void);		/* an address, or 30 s after the start without one */
 int wifi_signal(void);		/* dBm, 0 unknown */
 void wifi_ip(char *out, size_t len);	/* "-" when there is none */
 

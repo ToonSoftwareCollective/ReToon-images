@@ -2086,7 +2086,8 @@ static void fetch_poll(void)
 	CURLMsg *m;
 	int running, left;
 
-	if (!requests)
+	/* right after the start: kept until there is a network */
+	if (!requests || !net_ready())
 		return;
 	curl_multi_perform(multi, &running);
 	while ((m = curl_multi_info_read(multi, &left))) {

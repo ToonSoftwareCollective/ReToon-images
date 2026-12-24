@@ -1,0 +1,8 @@
+#!/bin/sh
+# Toon 1: the drivers for memory sticks and USB serial adapters. The screen
+# does not need them, so they come after it (see rcS); 1.5 seconds.
+[ "$1" = start ] || exit 0
+for m in usb-storage sd_mod vfat exfat nls_cp437 nls_utf8 cdc-acm ftdi_sio cp210x ch341; do
+	modprobe -q $m || echo "S53toon-usb-modules: no $m" >&2
+done
+exit 0

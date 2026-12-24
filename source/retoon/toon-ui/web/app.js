@@ -2415,6 +2415,14 @@ function apShow(page) {
 for (const b of document.querySelectorAll('#ap-nav button')) b.onclick = () => apShow(b.dataset.sub);
 apShow();
 /* the number of apps on each page's button */
+/* the Toon keeps the catalogue for 10 minutes: get it anew */
+$('#catalogue-fresh').onclick = async ev => {
+  const b = ev.currentTarget;
+  b.disabled = true;
+  $('#catalogue').dataset.done = '';
+  try { await drawApps(true); } catch (e) { fail(e); }
+  b.disabled = false;
+};
 function apCount(page, n) {
   const b = $(`#ap-nav button[data-sub=${page}]`);
   if (!b.dataset.en) b.dataset.en = b.textContent;
@@ -2424,9 +2432,9 @@ function apCount(page, n) {
 /* The installed apps are drawn at once; the catalogue (from GitHub, seconds on
    a Toon 1) adds the update buttons and the Available page when it arrives. */
 let appsDraw = 0;
-async function drawApps() {
+async function drawApps(fresh) {
   const run = ++appsDraw;
-  const cat = api('apps/catalogue').then(r => r.json()).catch(e => ({ error: e.message }));
+  const cat = api('apps/catalogue' + (fresh === true ? '?fresh' : '')).then(r => r.json()).catch(e => ({ error: e.message }));
   await loadApps();
   if (run !== appsDraw) return;
   const manages = {};

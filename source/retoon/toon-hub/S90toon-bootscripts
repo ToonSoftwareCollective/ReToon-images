@@ -10,6 +10,15 @@ case "$1" in
   start)
 	[ -d $DIR ] || exit 0
 	mkdir -p $RUN
+	# at the start of the Toon: these may count on the network
+	if [ ! -e /run/network/up ] && [ "$2" != now ]; then
+		(
+			n=0
+			while [ ! -e /run/network/up ] && [ $n -lt 60 ]; do sleep 0.5; n=$((n + 1)); done
+			exec "$0" start now
+		) >/dev/null 2>&1 </dev/null &
+		exit 0
+	fi
 	for f in $DIR/*; do
 		[ -f "$f" ] && [ -x "$f" ] || continue
 		n=$(basename "$f")
