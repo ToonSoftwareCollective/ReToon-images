@@ -88,6 +88,7 @@
 #define LOCAL_PORT	1883
 #define LOCAL_BASE	"retoon"
 
+#define LINK_S		30	/* retoon/link: is Home Assistant there */
 #define PUBLISH_S	5	/* the values without a file (backlight) are read this often */
 #define REFRESH_S	300	/* everything is sent again this often */
 #define RETRY_S		15
@@ -179,6 +180,14 @@ static struct entity entities[] = {
 	   hot water switch in the master status */
 	{ "hot_water_keep_warm", "switch", "Keep hot water warm",
 	  "\"icon\":\"mdi:water-thermometer\"," ONOFF ",\"command_topic\":\"%s/hot_water_keep_warm/set\"" },
+	/* heat for something else than the Toon's own room (rooms with their
+	   own radiator valves): the target stays as it is */
+	{ "external_heat_request", "switch", "External heat request",
+	  "\"icon\":\"mdi:home-import-outline\"," ONOFF ",\"command_topic\":\"%s/external_heat_request/set\"" },
+	{ "external_heat_request_temperature", "number", "External heat request temperature",
+	  "\"icon\":\"mdi:thermometer-water\",\"device_class\":\"temperature\","
+	  "\"unit_of_measurement\":\"\302\260C\",\"min\":20,\"max\":80,\"step\":1,"
+	  "\"mode\":\"box\",\"command_topic\":\"%s/external_heat_request_temperature/set\"" },
 	{ "preset_lock", "switch", "Thermostat lock",
 	  "\"icon\":\"mdi:lock\"," ONOFF ",\"command_topic\":\"%s/preset_lock/set\"" },
 	/* its options come from toon-ui (SENSOR_FILE): sensor_discovery() */
@@ -651,6 +660,12 @@ static void entity_value(const char *key, char *out, size_t len)
 	} else if (!strcmp(key, "hot_water_keep_warm")) {
 		if (!file_value(BOILER_FILE, "hw_keep_warm", buf, sizeof(buf)))
 			snprintf(out, len, "%s", buf[0] == '0' ? "0" : "1");
+	} else if (!strcmp(key, "external_heat_request")) {
+		if (!file_value(BOILER_FILE, "heat_request", buf, sizeof(buf)))
+			snprintf(out, len, "%s", buf[0] == '1' ? "1" : "0");
+	} else if (!strcmp(key, "external_heat_request_temperature")) {
+		if (!file_value(BOILER_FILE, "heat_request_flow", buf, sizeof(buf)))
+			snprintf(out, len, "%.0f", atof(buf));
 	} else if (!strcmp(key, "preset_lock")) {
 		if (!file_value(BOILER_FILE, "hold", buf, sizeof(buf)))
 			snprintf(out, len, "%s", buf[0] == '2' ? "1" : "0");
@@ -691,7 +706,8 @@ static void entity_value(const char *key, char *out, size_t len)
 
 		file_value(BOILER_FILE, "cool", cool, sizeof(cool));
 		if (!file_value(BOILER_FILE, "hvac", buf, sizeof(buf)) &&
-		    !file_value(BOILER_FILE, "heat", heat, sizeof(heat)))
+		    /* for its own room, not for an external heat request */
+		    !file_value(BOILER_FILE, "heat_own", heat, sizeof(heat)))
 			snprintf(out, len, "%s", strcmp(buf, "heat") ? "off" :
 				 heat[0] == '1' ? "heating" : cool[0] == '1' ? "cooling" : "idle");
 	} else if (!strcmp(key, "display")) {
@@ -1363,8 +1379,31 @@ static void local_command(const char *key, const char *val)
 		display_command(val);
 }
 
+static volatile int ha_gone;	/* Home Assistant said it stops (its status topic) */
+
+/* is Home Assistant there: the link with its broker, and itself as far as it
+   said (toon-boilerd ends an external heat request without it) */
+static void link_send(void)
+{
+	static time_t next;
+	static int last = -1;
+	int up = ext.m && ext.connected && !ha_gone;
+	char msg[64];
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	if (up == last && ts.tv_sec < next)
+		return;
+	last = up;
+	next = ts.tv_sec + LINK_S;
+	/* (bus_age() goes by "time") */
+	snprintf(msg, sizeof(msg), "{\"ha\":%d,\"time\":%lld}", up, (long long)time(NULL));
+	publish(&loc, LOCAL_BASE "/link", msg, 0);
+}
+
 static void ha_command(const char *key, const struct mosquitto_message *msg, const char *val)
 {
+	ha_gone = 0;		/* it is there */
 	if (!strcmp(key, "notify/set")) {
 		notify(msg->payload, msg->payloadlen);
 	} else if (!strcmp(key, "thermostat/mode/set")) {
@@ -1390,6 +1429,12 @@ static void ha_command(const char *key, const struct mosquitto_message *msg, con
 	} else if (!strcmp(key, "hot_water_keep_warm/set")) {
 		if (!strcmp(val, "1") || !strcmp(val, "0"))
 			boiler_command("hot_water_keep_warm %s\n", val[0] == '1' ? "on" : "off");
+	} else if (!strcmp(key, "external_heat_request/set")) {
+		if (!strcmp(val, "1") || !strcmp(val, "0"))
+			boiler_command("heat_request %s\n", val[0] == '1' ? "on" : "off");
+	} else if (!strcmp(key, "external_heat_request_temperature/set")) {
+		if (isdigit((unsigned char)val[0]))
+			boiler_command("heat_request_flow %.0f\n", atof(val));
 	} else if (!strcmp(key, "preset_lock/set")) {
 		boiler_command(!strcmp(val, "1") ? "hold lock\n" : "program resume\n");
 	} else if (!strcmp(key, "thermostat_sensor/set")) {
@@ -1477,6 +1522,11 @@ static void on_message(struct mosquitto *m, void *arg, const struct mosquitto_me
 			return;
 		}
 	}
+	if (l == &ext && !strncmp(msg->topic, prefix, strlen(prefix)) &&
+	    !strcmp(msg->topic + strlen(prefix), "/status")) {
+		ha_gone = msg->payloadlen == 7 && !memcmp(msg->payload, "offline", 7);
+		return;
+	}
 	/* our own meter values: the kept ones (see meter_publish); the others
 	   are what we just sent, coming back */
 	if (l == &ext && !strncmp(msg->topic, base, blen) && !strncmp(msg->topic + blen, "/meter/", 7)) {
@@ -1542,6 +1592,10 @@ static void on_connect(struct mosquitto *m, void *arg, int rc)
 		snprintf(topic, sizeof(topic), "%s/+/set", base);
 		mosquitto_subscribe(m, NULL, topic, 0);
 		snprintf(topic, sizeof(topic), "%s/+/+/set", base);
+		mosquitto_subscribe(m, NULL, topic, 0);
+		/* "online" and "offline" of Home Assistant itself */
+		ha_gone = 0;
+		snprintf(topic, sizeof(topic), "%s/status", prefix);
 		mosquitto_subscribe(m, NULL, topic, 0);
 		snprintf(topic, sizeof(topic), "%s/meter/+", base);	/* the kept values */
 		mosquitto_subscribe(m, NULL, topic, 0);
@@ -1716,6 +1770,7 @@ int main(int argc, char **argv)
 			next_publish = 0;
 		}
 		now = time(NULL);
+		link_send();
 
 		/* the Toon's own broker */
 		if (loc.republish) {

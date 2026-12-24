@@ -1755,6 +1755,9 @@ static void card_update(void *user)
 		bool off = is_unknown(e->state) || !strcmp(s, "off");
 		const char *side = ent_str(e, "season");
 		bool sides = side && side[0];
+		/* heat for something else than this room (toon-boilerd): said,
+		   but the ring and the words of the room itself stay */
+		bool request = ent_num(e, "heat_request", 0) && !off && !is_unknown(e->state);
 		uint32_t tint = heating ? 0xff7a2f : cooling ? 0x35c6e8 : off ? 0x4a5262 : C_ACCENT;
 		char word[48];
 
@@ -1772,7 +1775,7 @@ static void card_update(void *user)
 			   conditioners): its mode, as Home Assistant's card */
 			snprintf(buf, sizeof(buf), "%s", state_word(s, word, sizeof(word)));
 		else
-			snprintf(buf, sizeof(buf), "%s", tr("Idle"));
+			snprintf(buf, sizeof(buf), "%s", tr(request ? "External heat request" : "Idle"));
 		/* the classic style has no corner for it: no boiler module (or
 		   the external device) in place of the word, unless it runs */
 		if (c->classic && ent_num(e, "no_boiler", 0) && !heating && !cooling && !off)
@@ -1788,10 +1791,12 @@ static void card_update(void *user)
 				 !sides ? "" : tr(strcmp(side, "cool") ? "Mode: heating" : "Mode: cooling"));
 		if (c->act_icon && c->classic) {
 			/* by the target: a flame (snowflake) that lights up while it runs */
-			set_text(c->act_icon, mdi(cooling ? "mdi:snowflake" : "mdi:fire", ""));
-			lv_obj_set_style_text_color(c->act_icon, lv_color_hex(heating || cooling ? tint : 0x4a5262), 0);
+			set_text(c->act_icon, mdi(request ? "mdi:home-import-outline" :
+						  cooling ? "mdi:snowflake" : "mdi:fire", ""));
+			lv_obj_set_style_text_color(c->act_icon, lv_color_hex(heating || cooling ? tint :
+						    request ? C_ACCENT : 0x4a5262), 0);
 		} else if (c->act_icon) {
-			set_text(c->act_icon, mdi(heating ? "mdi:fire" : cooling ? "mdi:snowflake" :
+			set_text(c->act_icon, mdi(request ? "mdi:home-import-outline" : heating ? "mdi:fire" : cooling ? "mdi:snowflake" :
 						  is_unknown(e->state) ? "mdi:alert-circle-outline" :
 						  off ? "mdi:power" : "mdi:check-circle-outline", ""));
 			lv_obj_set_style_text_color(c->act_icon, lv_color_hex(heating || cooling ? tint : C_MUTED), 0);

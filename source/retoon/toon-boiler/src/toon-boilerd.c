@@ -54,7 +54,8 @@
  * retoon/boiler and retoon/opentherm (retained JSON). Commands: one line
  * (or several) on retoon/boiler/set: "mode ot", "mode onoff", "hvac heat",
  * "hvac off", "target 20.5", "preset comfort|home|sleep|away",
- * "program resume", "max_flow 45" (0: the boiler's own), "hot_water 60". Without the broker there is no room temperature, so
+ * "program resume", "max_flow 45" (0: the boiler's own), "hot_water 60",
+ *    "heat_request on|off|45" (heat for something else, see thermostat.c). Without the broker there is no room temperature, so
  * no heat (see above).
  *
  * Instead of the module on its cable, the boiler can also be reached through
@@ -104,6 +105,8 @@
 #define ESP_BOOT_S	120
 #define ESP_FRESH_S	120	/* a boiler reading this recent: OpenTherm answers */
 #define CMD_TOPIC	"retoon/boiler/set"
+#define LINK_BUS	"link"		/* toon-mqttd: is Home Assistant there */
+#define LINK_MAX_AGE	90
 
 #define FRAME		7
 #define REPLY_MS	400	/* the module answers within about 150 ms */
@@ -244,6 +247,9 @@ static char message[120];
 
 /* thermostat */
 static int heating, cooling, room_ok, room_own;
+static int request;	/* the external heat request asks for heat now */
+static int own_heat;	/* the thermostat's own room asks for it (heating can
+			   also be for the external heat request alone) */
 static double cool_sent;	/* the level last written to id 7 */
 static int cool_flag;		/* ... and the module was told to send it */
 static int outside_ok;
@@ -479,6 +485,7 @@ static void write_state(void)
 		mode_name[mode], ot_present);
 	fprintf(f, "hvac=%s\ntarget=%.1f\nheat=%d\ncool=%d\n", th.hvac ? "heat" : "off",
 		th.target, heating, cooling);
+	fprintf(f, "heat_own=%d\nheat_request_now=%d\n", heating && own_heat, request);
 	fprintf(f, "external=%d\n", th.external && (!link_ok || mode == MODE_ONOFF ||
 					     (mode == MODE_OT && slave_flags() >= 0 &&
 					      !(slave_flags() & SLAVE_COOL))));
@@ -702,7 +709,10 @@ static void send_demand(void)
 		max = ot_value(57, FLOW_MAX);
 		if (max < MAX_LOWEST || max > FLOW_MAX)
 			max = FLOW_MAX;
-		flow = th_flow(room, max);
+		flow = own_heat ? th_flow(room, max) : 0;
+		/* both: the highest */
+		if (th_request() && th_request_flow(max) > flow)
+			flow = th_request_flow(max);
 		status = HEAT_STATUS;
 	}
 	/* tap water not kept warm: the hot water switch off */
@@ -792,10 +802,22 @@ static void read_outside(void)
 	outside_ok = read_temperature(OUTSIDE_BUS, OUTSIDE_MAX_AGE, &outside);
 }
 
+/* toon-mqttd says every 30 seconds whether Home Assistant is there */
+static int ha_connected(void)
+{
+	char val[8];
+	long age = bus_age(LINK_BUS);
+
+	return age >= 0 && age < LINK_MAX_AGE && !bus_value(LINK_BUS, "ha", val, sizeof(val)) &&
+	       val[0] == '1';
+}
+
 /* The thermostat decision; returns non-zero if the request changed. */
 static int control(void)
 {
-	int want = heating, want_cool = cooling, changed = 0;
+	int mine = heating && own_heat;	/* the boiler heats for this room */
+	int want = mine, want_cool = cooling, changed = 0;
+	static int was_own, was_request, was_flow;
 	int flags = slave_flags();
 	int boiler_cool = mode != MODE_OT ? 0 : flags < 0 ? -1 : !!(flags & SLAVE_COOL);
 	/* the setting for an external device: without a boiler module heat
@@ -829,7 +851,9 @@ static int control(void)
 		th.flame = mode == MODE_OT && !ot_raw(0, &v) ? !!(v & 0x08) : -1;
 	}
 	th.can_heat = ok;
-	th_tick(room_ok, room, heating, mode == MODE_OT, max, can_cool, outside_ok, outside);
+	th_request_link(bus_connected(), ha_connected());
+	th.request_heats = heating && th_request();
+	th_tick(room_ok, room, mine, mode == MODE_OT, max, can_cool, outside_ok, outside);
 	if (th.cooling) {
 		want = 0;
 		if (!th.hvac || !room_ok || !ok)
@@ -846,13 +870,19 @@ static int control(void)
 		else if (th.by_flow || th.pulse)
 			want = th.want;	/* the flow temperature asked for decides */
 		/* the room band: what the radiators still hold counts (once learned) */
-		else if (heating ? th.lag_stop : th.lag_nostart)
+		else if (mine ? th.lag_stop : th.lag_nostart)
 			want = 0;
 		else if (room <= th.eff_target - HYSTERESIS)
 			want = 1;
 		else if (room >= th.eff_target + HYSTERESIS)
 			want = 0;
 	}
+
+	/* the external request comes on top of it */
+	own_heat = want;
+	request = ok && th_request() && !want_cool;
+	if (request)
+		want = 1;
 
 	if (heating && !want) {
 		heating = 0;
@@ -874,9 +904,17 @@ static int control(void)
 			changed = 1;
 		}
 	}
+	/* it goes on, but for someone else or with other water */
+	if (heating && (own_heat != was_own || request != was_request ||
+			(request && (int)th_request_flow(max) != was_flow)))
+		changed = 1;
+	was_own = own_heat;
+	was_request = request;
+	was_flow = (int)th_request_flow(max);
 	if (!changed)
 		return 0;
-	logmsg("%s (room %.2f, target %.1f)", heating ? "heat on" : cooling ? "cool on" : "idle",
+	logmsg("%s%s (room %.2f, target %.1f)", heating && !own_heat ? "external " : "",
+	       heating ? "heat on" : cooling ? "cool on" : "idle",
 	       room, th.eff_target);
 	send_demand();
 	return 1;
@@ -1448,6 +1486,7 @@ int main(int argc, char **argv)
 	bus_watch(CLIMATE_BUS);
 	bus_watch(CONTROL_BUS);
 	bus_watch(OUTSIDE_BUS);
+	bus_watch(LINK_BUS);
 	bus_on(CMD_TOPIC, on_cmd);
 
 	openlog("toon-boilerd", 0, LOG_DAEMON);
@@ -1585,6 +1624,7 @@ int main(int argc, char **argv)
 		}
 	}
 
+	th_keep();
 	/* leave the boiler without a heat request */
 	heating = 0;
 	cooling = 0;

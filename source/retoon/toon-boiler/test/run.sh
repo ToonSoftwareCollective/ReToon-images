@@ -27,6 +27,7 @@ gcc -O1 -Wall -Wno-unused-function -DTH_TEST \
 	-DCONF_FILE='"data/thermostat.json"' -DSAVE_FILE='"data/thermostat.state"' \
 	-DVENDOR_FILE='"data/vendor.xml"' -DLOG_FILE='"data/changes.log"' \
 	-DMEASURE_FILE='"data/measurements.csv"' \
+	-DREQUEST_FILE='"data/request.run"' -DREQUEST_KEPT='"data/request.kept"' \
 	-o "$W/thsim" "$HERE/thsim.c" $CJ -lm || { echo "FAIL: does not build"; exit 1; }
 cd "$W" || exit 1
 
@@ -147,6 +148,19 @@ check "measurement log: lines in 2 days (written every 10 min)" "$lines" "v >= 2
 check "measurement log: a header in each file" "$(cat data/measurements.csv.1 data/measurements.csv | grep -c '^time,')" "v == 2"
 cols=$(cat data/measurements.csv.1 data/measurements.csv | awk -F, '!/^time,/ && NF != 23 { bad++ } END { print bad + 0 }')
 check "measurement log: every line 23 columns" "$cols" "v == 0"
+
+# the external heat request
+# shellcheck disable=SC2086
+if gcc -O1 -Wall -Wno-unused-function -DTH_TEST \
+	-DCONF_FILE='"data/req.json"' -DSAVE_FILE='"data/req.state"' \
+	-DVENDOR_FILE='"data/none.xml"' -DLOG_FILE='"data/req.log"' \
+	-DMEASURE_FILE='"data/req.csv"' -DREQUEST_FILE='"data/req.run"' -DREQUEST_KEPT='"data/req.kept"' \
+	-o "$W/reqtest" "$HERE/reqtest.c" $CJ -lm; then
+	./reqtest || FAIL=1
+else
+	echo "FAIL: reqtest does not build"
+	FAIL=1
+fi
 
 if [ -n "${KEEP:-}" ]; then
 	echo "output kept in $W"

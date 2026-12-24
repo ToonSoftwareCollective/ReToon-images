@@ -144,6 +144,7 @@
  */
 #include <math.h>
 #include <stdio.h>
+#include <syslog.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -245,6 +246,81 @@ static long long conf_stamp(void)
 
 	return stat(CONF_FILE, &st) ? 0 :
 	       st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec + st.st_size;
+}
+
+/*
+ * The external heat request: something else (a room with its own radiator
+ * valves, through Home Assistant or MQTT) asks the boiler for heat, next to
+ * what the thermostat wants for its own room. It adds to that and changes
+ * nothing about the target. It has no time limit; it ends when it is switched
+ * off, or when the connection it came through has been gone for
+ * REQUEST_GRACE seconds: Home Assistant's for one from there, the Toon's
+ * own broker's for one that came in over MQTT. A thermostat that is off,
+ * and the cooling season, keep the boiler off for it too.
+ */
+#define REQUEST_GRACE	300
+#define REQUEST_AFTER	1800	/* its heat is out of the radiators after this */
+#ifndef REQUEST_FILE
+#define REQUEST_FILE	"/run/toon/heat-request"	/* over a restart of this program */
+#endif
+#ifndef REQUEST_KEPT
+#define REQUEST_KEPT	"/mnt/data/toon-os/heat-request"	/* over one of the Toon */
+#endif
+static struct { int on, ha; double flow; time_t lost; } req = { .flow = 45 };
+static time_t req_heat;		/* the last time the boiler heated for it */
+
+/* seconds that no change of the clock (NTP) moves */
+static time_t steady(void)
+{
+#ifdef TH_TEST
+	return time(NULL);
+#else
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return ts.tv_sec;
+#endif
+}
+
+static void req_write(const char *path)
+{
+	FILE *f = fopen(path, "w");
+
+	if (!f)
+		return;
+	fprintf(f, "%lld %d %d %.0f\n", (long long)time(NULL), req.on, req.ha, req.flow);
+	fclose(f);
+}
+
+static void req_set(int on, int ha)
+{
+	if (req.on != on || (on && req.ha != ha))
+		syslog(LOG_INFO, "external heat request %s%s", on ? "on" : "off",
+		       !on ? "" : ha ? " (Home Assistant)" : " (MQTT)");
+	req.on = on;
+	req.ha = on && ha;
+	req.lost = 0;
+	req_write(REQUEST_FILE);
+}
+
+void th_request_link(int mqtt_up, int ha_up)
+{
+	if (!req.on)
+		return;
+	if (req.ha ? ha_up : mqtt_up) {
+		req.lost = 0;
+	} else if (!req.lost) {
+		req.lost = steady();
+	} else if (steady() - req.lost >= REQUEST_GRACE) {
+		syslog(LOG_INFO, "external heat request: no connection with %s for %d minutes",
+		       req.ha ? "Home Assistant" : "MQTT", REQUEST_GRACE / 60);
+		req_set(0, 0);
+	}
+}
+
+int th_request(void)
+{
+	return req.on && th.hvac && !th.cooling;
 }
 
 /* state */
@@ -725,6 +801,8 @@ static void load_saved(void)
 			n_k = atoi(line + 8);
 		else if (!strncmp(line, "from_vendor=", 12))
 			from_vendor = atoi(line + 12);
+		else if (!strncmp(line, "heat_request_flow=", 18))
+			req.flow = clampd(atof(line + 18), 20, 80);
 		else if (!strncmp(line, "own_offset=", 11))
 			own_offset = atoi(line + 11);
 		else if (!strncmp(line, "after=", 6))
@@ -784,8 +862,8 @@ static void save(void)
 		for (int i = 0; i < n_meas; i++)
 			fprintf(f, "%s%.6f", i ? " " : "", meas[i]);
 		fprintf(f, "\nkloss=%.7f\nkloss_n=%d\nfrom_vendor=%d\nafter=%.7f\nafter_n=%d\nafter_mode=%d\n"
-			"preheat_extra=%.1f\npreheat_n=%d\nown_offset=1\n",
-			kloss, n_k, from_vendor, after, n_after, after_mode, ph_extra, ph_n);
+			"preheat_extra=%.1f\npreheat_n=%d\nown_offset=1\nheat_request_flow=%.0f\n",
+			kloss, n_k, from_vendor, after, n_after, after_mode, ph_extra, ph_n, req.flow);
 		for (int m = 1; m <= 3; m++)
 			if (m != after_mode && n_after_m[m])
 				fprintf(f, "after_mode%d=%.7f %d\n", m, after_m[m], n_after_m[m]);
@@ -986,6 +1064,34 @@ static int command(const char *line)
 				save_setting("max_flow", cJSON_CreateNumber(t));
 				save_setting("max_flow_mode", cJSON_CreateString("fixed"));
 			}
+		}
+		return 1;
+	}
+	if (!strncmp(line, "heat_request ", 13)) {
+		/* "heat_request on", "off", or the water temperature wanted
+		   ("heat_request 45", 20-80), which also switches it on */
+		const char *v = line + 13;
+		int ha = cmd_source && !strcmp(cmd_source, "ha");
+		double t = atof(v);
+
+		if (!strcmp(v, "off")) {
+			req_set(0, 0);
+		} else if (!strcmp(v, "on")) {
+			req_set(1, ha);
+		} else if (t >= 20 && t <= 80) {
+			req.flow = round(t);
+			req_set(1, ha);
+		}
+		return 1;
+	}
+	if (!strncmp(line, "heat_request_flow ", 18)) {
+		/* the water temperature alone (the number in Home Assistant) */
+		double t = round(atof(line + 18));
+
+		if (t >= 20 && t <= 80 && t != req.flow) {
+			req.flow = t;
+			req_write(REQUEST_FILE);
+			save_at = time(NULL) + 300;
 		}
 		return 1;
 	}
@@ -1416,6 +1522,15 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 	double boiler_max = max;	/* what a source that ignores the flow delivers */
 	static int last_season = -1;
 
+	/* heat for the external request says nothing about this room: nothing
+	   is learned while it is in the pipes */
+	if (th.request_heats)
+		req_heat = steady();
+	int not_mine = req_heat && steady() - req_heat < REQUEST_AFTER;
+
+	if (not_mine)
+		sensor_changed = 1;
+
 	if (!isfinite(room))
 		room_ok = 0;		/* no reading: never heat on it */
 	if (!isfinite(outside))
@@ -1502,7 +1617,7 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 					}
 					/* no heat could come (the module was off): the
 					   start says nothing about the house */
-					if (!th.can_heat)
+					if (!th.can_heat || not_mine)
 						ph_noheat = 1;
 					ph_step_at = now + (time_t)to_next * 60 - (now % 60);
 					/* the start of the last time it stayed warm, not the
@@ -1550,7 +1665,7 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 		}
 	}
 	if (late_since) {
-		if (!room_ok || th.target < late_want - 0.05 || !th.hvac || !th.can_heat) {
+		if (!room_ok || th.target < late_want - 0.05 || !th.hvac || !th.can_heat || not_mine) {
 			late_since = 0;			/* something else came in between */
 		} else if (room >= late_want - 0.05 || now - late_since >= PH_LATE_MAX * 60) {
 			ph_learn(fmin((now - late_since) / 60.0, PH_LATE_MAX));
@@ -1729,6 +1844,28 @@ double th_flow(double room, double max)
 	return clampd(flow, heat_start < max ? heat_start : max, max);
 }
 
+/* the water for the external request, within the same maximum */
+double th_request_flow(double max)
+{
+	if (max_now > 0 && max_now < max)
+		max = max_now;
+	return clampd(req.flow, 20 < max ? 20 : max, max);
+}
+
+/* the end of this program: a request goes on after a restart of the Toon,
+   when that does not take longer than a lost connection may */
+void th_keep(void)
+{
+	if ((!req.on && !save_at) || data_rw())
+		return;
+	if (req.on)
+		req_write(REQUEST_KEPT);
+	if (save_at)
+		save();		/* (read-only again after it) */
+	else if (data_ro())
+		return;
+}
+
 int th_hot_water_keep_warm(void)
 {
 	return hw_keep_warm;
@@ -1756,6 +1893,9 @@ void th_state(FILE *f)
 	fprintf(f, "cool_on=%d\nseason=%s\nauto_ok=%d\n", th.cool_ok,
 		th.season ? "cool" : "heat", th.auto_ok);
 	fprintf(f, "hw_keep_warm=%d\n", hw_keep_warm);
+	fprintf(f, "heat_request=%d\nheat_request_flow=%.0f\n", req.on, req.flow);
+	if (req.on)
+		fprintf(f, "heat_request_from=%s\n", req.ha ? "ha" : "mqtt");
 	fprintf(f, "preset=%s\nprogram=%d\nprogram_enabled=%d\nhold=%d\npreheat=%d\nfrost=%d\n",
 		th.preset < 0 ? "manual" : preset_name[th.preset], th.program, program_on, hold,
 		th.preheating, th.frost_active);
@@ -1898,10 +2038,42 @@ static void take_vendor_dhw(void)
 	fclose(f);
 }
 
+/* a request that was on when this program, or the Toon, restarted */
+static void req_load(void)
+{
+	FILE *f = fopen(REQUEST_FILE, "r");
+	int on = 0, ha = 0, kept = 0;
+	long long at = 0;
+	double flow = 0;
+
+	if (!f) {
+		f = fopen(REQUEST_KEPT, "r");
+		kept = f != NULL;
+	}
+	if (!f)
+		return;
+	if (fscanf(f, "%lld %d %d %lf", &at, &on, &ha, &flow) == 4 && flow >= 20 && flow <= 80 &&
+	    (!kept || llabs((long long)time(NULL) - at) < REQUEST_GRACE)) {
+		req.on = on == 1;
+		req.ha = ha == 1;
+		req.flow = flow;
+	}
+	fclose(f);
+	if (kept) {
+		if (!data_rw()) {
+			remove(REQUEST_KEPT);
+			if (data_ro())
+				fprintf(stderr, "toon-boilerd: the data partition stays writable\n");
+		}
+		req_write(REQUEST_FILE);
+	}
+}
+
 void th_init(void)
 {
 	load_conf();
 	load_saved();
+	req_load();
 	take_vendor();
 	take_vendor_dhw();
 	choose_factor();

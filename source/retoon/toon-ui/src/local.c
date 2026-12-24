@@ -504,8 +504,13 @@ void local_poll(void)
 		if (!file_value(BOILER, "room", buf, sizeof(buf)) ||
 		    !file_value(CLIMATE, "temperature", buf, sizeof(buf)))
 			set_num_attr(e, "current_temperature", atof(buf));
-		file_value(BOILER, "heat", buf, sizeof(buf));
+		/* for its own room; an external heat request is told apart */
+		if (file_value(BOILER, "heat_own", buf, sizeof(buf)))
+			file_value(BOILER, "heat", buf, sizeof(buf));
 		v = !strcmp(buf, "1");
+		set_num_attr(e, "heat_request", !file_value(BOILER, "heat_request_now", buf, sizeof(buf)) &&
+			     !strcmp(buf, "1"));
+		buf[0] = 0;
 		file_value(BOILER, "cool", buf, sizeof(buf));
 		set_str_attr(e, "hvac_action", v ? "heating" : !strcmp(buf, "1") ? "cooling" :
 			     !strcmp(hvac, "off") ? "off" : "idle");

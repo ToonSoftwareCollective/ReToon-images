@@ -53,6 +53,7 @@ static const char *const nl[][2] = {
 	{ "Mode: cooling", "Modus: koelen" },
 	{ "Mode: heating", "Modus: verwarming" },
 	{ "Idle", "Rust" },
+	{ "External heat request", "Extern warmteverzoek" },
 	{ "No boiler module", "Geen ketelmodule" },
 	{ "Not with on/off", "Niet bij aan/uit" },
 	{ "Not reported", "Niet doorgegeven" },

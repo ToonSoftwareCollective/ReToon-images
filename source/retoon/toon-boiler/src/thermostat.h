@@ -42,6 +42,7 @@ struct th {
 	double ret_meas;	/* ... its return water (id 28), -1 none */
 	double modulation;	/* ... its modulation in % (id 17), -1 none */
 	int flame;		/* ... flame on (id 0), -1 not known */
+	int request_heats;	/* the boiler heats for the external request now */
 };
 extern struct th th;
 
@@ -53,6 +54,10 @@ void th_sensor_changed(void);		/* the room temperature comes from elsewhere now 
 void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 	     int can_cool, int out_ok, double outside);
 double th_flow(double room, double max);
+int th_request(void);		/* the external heat request asks for heat */
+double th_request_flow(double max);	/* ... with this water */
+void th_request_link(int mqtt_up, int ha_up);	/* its connections, every tick */
+void th_keep(void);		/* at the end: what has to be there after a restart */
 double th_hot_water(void);	/* degrees wanted now, 0 = the boiler's own */
 int th_hot_water_keep_warm(void);	/* the hot water switch in OpenTherm id 0 */
 void th_state(FILE *f);
