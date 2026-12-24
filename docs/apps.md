@@ -14,7 +14,8 @@ In the web interface, open **Apps**. It has two pages, each with the number of a
   the catalogue for updates (again with **Check for updates**); the top line
   and each app say whether a newer version is there, and the app then shows
   **Update to x.y.z** at the top of its card. **Remove** is at the bottom.
-- **Available**: what the catalogue has that is not installed, with
+- **Available** (**Refresh** looks for new apps at once; otherwise the list can
+  be 10 minutes old): what the catalogue has that is not installed, with
   **Install**.
 
 The screen restarts after each of these, because it loads its apps when it
@@ -51,7 +52,7 @@ does the work:
 
 | Command | What |
 |---|---|
-| `toon-apps list` | Print the catalogue's `index.json` |
+| `toon-apps list` | Print the catalogue's `index.json`. It is kept for 10 minutes; `list fresh` (the **Refresh** button) gets it anew |
 | `toon-apps install <id>` | Fetch the app, check its sha256 and api level, unpack it next to the old version and swap it in |
 | `toon-apps remove <id>` | Remove the app and its settings |
 | `toon-apps update` | Update every installed app the catalogue has a newer version of (and this ReToon can run); a line per app updated. `toon-autoupdate` runs it when `config/apps-autoupdate` exists |

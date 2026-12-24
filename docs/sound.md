@@ -51,7 +51,7 @@ the i.MX27's timer 1 (the system timer
 is timer 2 under ReToon) and makes the audio clocks itself with its PLL. The
 SSI is fed by a FIQ handler; the audio mux connects it to the codec's pins.
 The drivers are modules (the kernel has to fit its 3 MiB flash partition);
-`S03toon-audio` loads them and routes the DAC to the speaker. `toon-sound`
+`S52toon-audio` loads them and routes the DAC to the speaker. `toon-sound`
 plays through `aplay`.
 
 **Toon 2.** The buzzer hangs on PWM4. The Cortex-M4 runs that PWM at a
