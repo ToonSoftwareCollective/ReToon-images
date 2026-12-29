@@ -162,6 +162,19 @@ else
 	FAIL=1
 fi
 
+# what is learned from the water (ReToon #45)
+# shellcheck disable=SC2086
+if gcc -O1 -Wall -Wno-unused-function -DTH_TEST \
+	-DCONF_FILE='"data/learn.json"' -DSAVE_FILE='"data/learn.state"' \
+	-DVENDOR_FILE='"data/none.xml"' -DLOG_FILE='"data/learn.log"' \
+	-DMEASURE_FILE='"data/learn.csv"' -DREQUEST_FILE='"data/learn.run"' -DREQUEST_KEPT='"data/learn.kept"' \
+	-o "$W/learntest" "$HERE/learntest.c" $CJ -lm; then
+	./learntest || FAIL=1
+else
+	echo "FAIL: learntest does not build"
+	FAIL=1
+fi
+
 if [ -n "${KEEP:-}" ]; then
 	echo "output kept in $W"
 else

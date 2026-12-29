@@ -13,6 +13,22 @@ IPS=/run/toon/broker.ips
 PIDFILE=/var/run/toon-broker.pid	# mosquitto itself
 KEEP=/var/run/toon-broker.keep		# the loop that starts it again
 
+# One at a time: at the start of the Toon the network comes up while the
+# broker is being started, and its hook ("check") then wants a restart. Two at
+# once gave two loops with the same addresses, and no broker at all. ($0
+# calls itself: those have the lock already.)
+if [ -z "$BROKER_LOCKED" ]; then
+	mkdir -p /run/toon
+	exec 8> /run/toon/broker.lock
+	n=0	# (busybox: no waiting for so long and no longer)
+	until flock -n 8; do
+		n=$((n + 1))
+		[ $n -lt 60 ] || { logger -t toon-broker "$1: another start or stop takes long, not waiting for it"; break; }
+		usleep 500000
+	done
+	export BROKER_LOCKED=1
+fi
+
 val() { sed -n "s/^$1=//p" $CONF 2>/dev/null | tail -n 1; }
 
 # the IPv4 addresses of the network interfaces, one "interface address" a line
@@ -29,7 +45,6 @@ lan_on() {
 }
 
 make_conf() {
-	mkdir -p /run/toon
 	rm -f $PW
 	{
 		echo "per_listener_settings true"
@@ -41,20 +56,21 @@ make_conf() {
 		echo "max_packet_size 1048576"
 		echo "listener 1883 127.0.0.1"
 		echo "allow_anonymous true"
-	} > $RUN
+	} > $RUN.new
 	: > $IPS
-	lan_on || return 0
-	(umask 077; : > $PW)
-	mosquitto_passwd -b $PW "$(val username)" "$(val password)" || return 0
-	chown mosquitto:mosquitto $PW 2>/dev/null
-	lan_ips > $IPS
+	if lan_on; then
+		(umask 077; : > $PW)
+		mosquitto_passwd -b $PW "$(val username)" "$(val password)" && lan_ips > $IPS
+		chown mosquitto:mosquitto $PW 2>/dev/null
+	fi
 	while read -r i a; do
 		{
 			echo "listener 1883 $a"
 			echo "allow_anonymous false"
 			echo "password_file $PW"
-		} >> $RUN
+		} >> $RUN.new
 	done < $IPS
+	mv $RUN.new $RUN
 }
 
 # The ReToon programs talk to each other through this broker (libtoonbus),
@@ -81,7 +97,7 @@ case "$1" in
 	[ -f $KEEP ] && kill -0 "$(cat $KEEP)" 2>/dev/null && exit 0
 	make_conf
 	: > $KEEP	# before the loop looks at it
-	keep_running </dev/null >/dev/null 2>&1 &
+	(unset BROKER_LOCKED; keep_running) </dev/null >/dev/null 2>&1 8>&- &
 	echo $! > $KEEP
 	;;
   stop)

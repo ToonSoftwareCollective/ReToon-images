@@ -79,7 +79,11 @@
  *    while starting early or stopping for after-heat), and takes away the
  *    shortfall a proportional rule leaves, or a little of a surplus.
  *  - factor is measured over stretches at full flow temperature, loss over
- *    hours of rest.
+ *    hours of rest. With the boiler's own reading of the water, when it
+ *    gives one: a source may bring other water than asked. But while that
+ *    is still on its way up to what was asked (20 minutes and more, with a
+ *    lot of water in the system) the water asked for counts: the rule asks
+ *    for a flow and expects the warmth of a boiler like this one for it.
  *  - With an outside temperature, the loss also follows it: a house loses
  *    heat in proportion to the difference with outside, loss = -k * (T -
  *    outside). k (per minute per degree) is measured in the same hours of
@@ -142,6 +146,8 @@
  * the source as full while on: as with the contact, it learns the house as
  * it is heated. The other OpenTherm values (hot water, faults) stay.
  */
+#include <fcntl.h>
+#include <unistd.h>
 #include <math.h>
 #include <stdio.h>
 #include <syslog.h>
@@ -467,6 +473,7 @@ static void log_check(const char *src)
 		log_write(line);
 }
 static time_t save_at, rates_saved;
+static int save_close_pending;
 
 /* one sample a minute, newest first */
 static double h_room[HIST], h_out[HIST];
@@ -844,36 +851,104 @@ static void load_saved(void)
 	own_offset = 1;
 }
 
-/* p4 is read-only in normal use: open it for the moment of writing */
+/* Compare the complete persisted representation, including hold and learned
+ * values. Read the file itself so deletion or external replacement is noticed. */
+static int state_matches(const char *text, size_t len)
+{
+	char buf[512];
+	FILE *f = fopen(SAVE_FILE, "r");
+	int same = 1;
+
+	if (!f)
+		return 0;
+	for (size_t pos = 0; pos < len;) {
+		size_t n = len - pos < sizeof(buf) ? len - pos : sizeof(buf);
+
+		if (fread(buf, 1, n, f) != n || memcmp(buf, text + pos, n)) {
+			same = 0;
+			break;
+		}
+		pos += n;
+	}
+	if (same && (fgetc(f) != EOF || ferror(f)))
+		same = 0;
+	if (fclose(f))
+		same = 0;
+	return same;
+}
+
+/* The data partition read-only again. Another program that writes there
+ * (another user interface, an app) can keep it open for as long as it likes:
+ * what was saved is saved, so that is no failed save. Tried again now and
+ * then, without a word. */
+#define SAVE_CLOSE_S	600
+static time_t save_close_at;
+
+static void save_close(void)
+{
+	save_close_pending = data_ro() != 0;
+	save_close_at = time(NULL) + SAVE_CLOSE_S;
+}
+
+/* p4 is read-only in normal use; unchanged state never opens it for writing.
+ * A failure stays pending, with a bounded retry rate rather than a busy loop. */
 static void save(void)
 {
+	char *text = NULL;
+	size_t len = 0;
 	FILE *f;
+	int ok = 0;
 
-	save_at = 0;
+	save_at = time(NULL) + 30;
+	f = open_memstream(&text, &len);
+	if (!f)
+		goto done;
+	fprintf(f, "hvac=%s\ntarget=%.1f\npreset=%s\nhold=%d\nhold_until=%lld\n"
+		"season=%d\nfactor=%.6f\nloss=%.6f\noffset=%.3f\nmeasured=",
+		th.hvac ? "heat" : "off", th.target,
+		th.preset < 0 ? "manual" : preset_name[th.preset], hold,
+		(long long)hold_until, auto_season, th.factor, th.loss, th.offset);
+	for (int i = 0; i < n_meas; i++)
+		fprintf(f, "%s%.6f", i ? " " : "", meas[i]);
+	fprintf(f, "\nkloss=%.7f\nkloss_n=%d\nfrom_vendor=%d\nafter=%.7f\nafter_n=%d\nafter_mode=%d\n"
+		"preheat_extra=%.1f\npreheat_n=%d\nown_offset=1\nheat_request_flow=%.0f\n",
+		kloss, n_k, from_vendor, after, n_after, after_mode, ph_extra, ph_n, req.flow);
+	for (int m = 1; m <= 3; m++)
+		if (m != after_mode && n_after_m[m])
+			fprintf(f, "after_mode%d=%.7f %d\n", m, after_m[m], n_after_m[m]);
+	ok = !ferror(f);
+	if (fclose(f))
+		ok = 0;
+	if (!ok)
+		goto done;
+	if (state_matches(text, len))
+		goto done;
+	ok = 0;
 	if (data_rw())
-		return;
+		goto done;
+	save_close_pending = 1;
 	f = fopen(SAVE_FILE ".new", "w");
 	if (f) {
-		fprintf(f, "hvac=%s\ntarget=%.1f\npreset=%s\nhold=%d\nhold_until=%lld\n"
-			"season=%d\nfactor=%.6f\nloss=%.6f\noffset=%.3f\nmeasured=",
-			th.hvac ? "heat" : "off", th.target,
-			th.preset < 0 ? "manual" : preset_name[th.preset], hold,
-			(long long)hold_until, auto_season, th.factor, th.loss, th.offset);
-		for (int i = 0; i < n_meas; i++)
-			fprintf(f, "%s%.6f", i ? " " : "", meas[i]);
-		fprintf(f, "\nkloss=%.7f\nkloss_n=%d\nfrom_vendor=%d\nafter=%.7f\nafter_n=%d\nafter_mode=%d\n"
-			"preheat_extra=%.1f\npreheat_n=%d\nown_offset=1\nheat_request_flow=%.0f\n",
-			kloss, n_k, from_vendor, after, n_after, after_mode, ph_extra, ph_n, req.flow);
-		for (int m = 1; m <= 3; m++)
-			if (m != after_mode && n_after_m[m])
-				fprintf(f, "after_mode%d=%.7f %d\n", m, after_m[m], n_after_m[m]);
-		/* only a file that was written completely replaces the old one */
-		if (fclose(f) || rename(SAVE_FILE ".new", SAVE_FILE))
+		ok = fwrite(text, 1, len, f) == len && !ferror(f);
+		if (fflush(f) || fsync(fileno(f)))
+			ok = 0;
+		if (fclose(f))
+			ok = 0;
+		if (ok && rename(SAVE_FILE ".new", SAVE_FILE))
+			ok = 0;
+		if (!ok)
 			remove(SAVE_FILE ".new");
 	}
-	if (data_ro())
-		return;
-	rates_saved = time(NULL);
+ done:
+	free(text);
+	if (save_close_pending)
+		save_close();
+	if (ok) {
+		save_at = 0;
+		rates_saved = time(NULL);
+	} else {
+		syslog(LOG_WARNING, "thermostat state not saved; retrying in 30 seconds");
+	}
 }
 
 /* ---- the program ------------------------------------------------------------ */
@@ -947,6 +1022,11 @@ static void save_setting_in(const char *parent, const char *key, cJSON *item)
 			cJSON_DeleteItemFromObjectCaseSensitive(doc, parent);
 			obj = cJSON_AddObjectToObject(doc, parent);
 		}
+	}
+	if (cJSON_Compare(cJSON_GetObjectItemCaseSensitive(obj, key), item, 1)) {
+		cJSON_Delete(item);
+		cJSON_Delete(doc);
+		return;
 	}
 	cJSON_DeleteItemFromObjectCaseSensitive(obj, key);
 	cJSON_AddItemToObject(obj, key, item);
@@ -1164,6 +1244,32 @@ static void choose_factor(void)
 	th.factor = clampd(sum / (hi - lo), 0.0001, 0.05);
 }
 
+/*
+ * The water that counts for this minute of heat: as measured, or as asked for
+ * while the measured water is still rising towards it (see factor above).
+ */
+#define WATER_NEAR	3.0	/* degrees below what was asked: it is there */
+#define WATER_STEADY	1.0	/* degrees in WATER_MIN minutes: it rises no more */
+#define WATER_MIN	3
+static double water_counts(double measured, double asked)
+{
+	static double last[WATER_MIN];	/* the minutes before this one */
+	static int n;
+	double before = last[WATER_MIN - 1];
+	int rising;
+
+	if (measured <= 0) {
+		n = 0;
+		return asked;
+	}
+	rising = n < WATER_MIN || measured - before >= WATER_STEADY;
+	memmove(last + 1, last, sizeof(last) - sizeof(last[0]));
+	last[0] = measured;
+	if (n < WATER_MIN)
+		n++;
+	return rising && measured < asked - WATER_NEAR ? asked : measured;
+}
+
 /* out: the boiler's output this minute; asked: what the rule asks for */
 static void every_minute(time_t now, double room, double out, double asked, double max)
 {
@@ -1176,7 +1282,7 @@ static void every_minute(time_t now, double room, double out, double asked, doub
 	memmove(h_flow + 1, h_flow, sizeof(h_flow) - sizeof(h_flow[0]));
 	h_room[0] = room;
 	h_out[0] = out;
-	h_flow[0] = meas_n ? meas_acc / meas_n : out;
+	h_flow[0] = water_counts(meas_n ? meas_acc / meas_n : 0, out);
 	if (h_n < HIST)
 		h_n++;
 	minutes++;
@@ -1832,6 +1938,8 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 	}
 	if (save_at && now >= save_at)
 		save();
+	else if (save_close_pending && now >= save_close_at)
+		save_close();
 }
 
 double th_flow(double room, double max)
@@ -1856,14 +1964,19 @@ double th_request_flow(double max)
    when that does not take longer than a lost connection may */
 void th_keep(void)
 {
-	if ((!req.on && !save_at) || data_rw())
-		return;
-	if (req.on)
+	if (req.on && !data_rw()) {
+		save_close_pending = 1;
 		req_write(REQUEST_KEPT);
-	if (save_at)
-		save();		/* (read-only again after it) */
-	else if (data_ro())
-		return;
+	}
+	if (save_at) {
+		save();
+		if (save_at) {		/* it failed: this is the last chance */
+			sleep(1);
+			save();
+		}
+	}
+	if (save_close_pending)
+		save_close();
 }
 
 int th_hot_water_keep_warm(void)

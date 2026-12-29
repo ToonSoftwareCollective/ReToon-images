@@ -84,7 +84,7 @@ ubi_attach() {
 	say "$err"
 	return 1
 }
-# UBIFS copes with power cuts, so it is mounted read-write: settings live here.
+# UBIFS copes with power cuts; read-write for its recovery after one.
 mkdir -p /mnt/ubi /mnt/data /mnt/ro /mnt/rw /mnt/root
 i=0
 while [ ! -e /dev/ubi_ctrl ] && [ $i -lt 25 ]; do sleep 0.2; i=$((i + 1)); done
@@ -97,6 +97,11 @@ mount -o bind /mnt/ubi/mnt/data /mnt/data || rescue "cannot bind mnt/data"
 [ -n "$stay" ] && rescue "rescue requested"
 [ -f /mnt/data/$IMAGE ] || rescue "no $IMAGE in /mnt/data"
 mount -t squashfs -o loop,ro /mnt/data/$IMAGE /mnt/ro || rescue "cannot mount the root image"
+
+# From here on read-only, as on the Toon 2: who saves something opens it for
+# that moment.
+sync
+mount -o remount,ro /mnt/ubi
 
 # writable layer in RAM on top of the read-only image
 mount -t tmpfs -o size=24m tmpfs /mnt/rw

@@ -106,6 +106,18 @@ atomic_save() {
 	return 1
 }
 
+# Compare before opening p4. Callers still run their service actions on success.
+put_file() { # source, destination
+	cmp -s "$1" "$2" && return 0
+	rw || return 1
+	mkdir -p "$(dirname "$2")" && atomic_save "$1" "$2"
+	saved=$?
+	# another program that writes there can keep the partition open: what
+	# was saved is saved
+	ro || :
+	return $saved
+}
+
 # Replace a key=value file with the allowed keys from the request body. To
 # check them first: read_conf (they are in $tmp), bad or put_conf.
 save_conf() {	# file, allowed keys...
@@ -123,13 +135,11 @@ read_conf() {	# allowed keys...
 	done
 	rm -f $tmp.in
 }
-put_conf() {	# file
-	rw || { rm -f $tmp; fail "Cannot write the settings" "500 Internal Server Error"; }
-	if ! atomic_save "$tmp" "$1"; then
-		rm -f $tmp; ro; fail "Cannot write the settings" "500 Internal Server Error"
+put_conf() { # file
+	if ! put_file "$tmp" "$1"; then
+		rm -f "$tmp"; fail "Cannot write the settings" "500 Internal Server Error"
 	fi
-	rm -f $tmp
-	ro
+	rm -f "$tmp"
 }
 
 if [ "$REQUEST_METHOD" = POST ]; then
@@ -201,12 +211,10 @@ case "$REQUEST_METHOD $PATH_INFO" in
 	tmp=/tmp/toon-app.$$
 	body > $tmp || { rm -f $tmp; fail "Cannot read settings" "500 Internal Server Error"; }
 	/usr/share/toon/web/cgi-bin/api --check-json object "$tmp" || { rm -f $tmp; fail "Not a settings object"; }
-	rw && mkdir -p $DIR/apps || fail "Cannot write the settings" "500 Internal Server Error"
-	if ! atomic_save "$tmp" "$DIR/apps/$id.json"; then
-		rm -f $tmp; ro; fail "Cannot write settings" "500 Internal Server Error"
+	if ! put_file "$tmp" "$DIR/apps/$id.json"; then
+		rm -f $tmp; fail "Cannot write settings" "500 Internal Server Error"
 	fi
 	rm -f $tmp
-	ro
 	ok
 	;;
 "GET /dashboard")
@@ -217,12 +225,10 @@ case "$REQUEST_METHOD $PATH_INFO" in
 	tmp=/tmp/toon-dash.$$
 	body > $tmp || { rm -f $tmp; fail "Cannot read the dashboard" "500 Internal Server Error"; }
 	/usr/share/toon/web/cgi-bin/api --check-json dashboard "$tmp" || { rm -f $tmp; fail "Not a dashboard"; }
-	rw || fail "Cannot write the dashboard" "500 Internal Server Error"
-	if ! atomic_save "$tmp" "$DIR/dashboard.json"; then
-		rm -f $tmp; ro; fail "Cannot write the dashboard" "500 Internal Server Error"
+	if ! put_file "$tmp" "$DIR/dashboard.json"; then
+		rm -f $tmp; fail "Cannot write the dashboard" "500 Internal Server Error"
 	fi
 	rm -f $tmp
-	ro
 	ok
 	;;
 "POST /dashboard/reset")
@@ -602,9 +608,8 @@ JSON
 	fi
 	tmp=$(mktemp /tmp/toon-logging.XXXXXX) || fail "Cannot write the settings" "500 Internal Server Error"
 	printf 'mode=%s\nhost=%s\nport=%s\n' "$mode" "$host" "$port" > "$tmp"
-	if ! rw; then rm -f "$tmp"; fail "Cannot write the settings" "500 Internal Server Error"; fi
-	if ! atomic_save "$tmp" "$DIR/logging.conf"; then rm -f "$tmp"; ro; fail "Cannot write the settings" "500 Internal Server Error"; fi
-	rm -f "$tmp"; ro
+	if ! put_file "$tmp" "$DIR/logging.conf"; then rm -f "$tmp"; fail "Cannot write the settings" "500 Internal Server Error"; fi
+	rm -f "$tmp"
 	# the Toon's own log goes to that server too, or no longer
 	(toon-syslog; /etc/init.d/S50toon-ui restart) >/dev/null 2>&1 </dev/null &
 	ok
@@ -628,12 +633,10 @@ JSON
 	esac
 	tmp=$(mktemp /tmp/toon-ntp.XXXXXX) || fail "Cannot write the settings" "500 Internal Server Error"
 	printf 'server=%s\n' "$server" > "$tmp"
-	if ! rw; then rm -f "$tmp"; fail "Cannot write the settings" "500 Internal Server Error"; fi
-	if ! atomic_save "$tmp" "$DIR/ntp.conf"; then
-		rm -f "$tmp"; ro; fail "Cannot write the settings" "500 Internal Server Error"
+	if ! put_file "$tmp" "$DIR/ntp.conf"; then
+		rm -f "$tmp"; fail "Cannot write the settings" "500 Internal Server Error"
 	fi
 	rm -f "$tmp"
-	ro
 	(/etc/init.d/S49ntpd restart >/dev/null 2>&1 </dev/null &)
 	ok
 	;;
@@ -788,10 +791,8 @@ JSON
 	tmp=/tmp/toon-th.$$
 	body > $tmp
 	head -c 1 $tmp | grep -q '{' && grep -q '"presets"' $tmp || { rm -f $tmp; fail "Not thermostat settings"; }
-	rw || fail "Cannot write the settings" "500 Internal Server Error"
-	cp $tmp $DIR/thermostat.json.new && mv $DIR/thermostat.json.new $DIR/thermostat.json
-	rm -f $tmp
-	ro
+	put_file "$tmp" "$DIR/thermostat.json" || { rm -f "$tmp"; fail "Cannot write the settings" "500 Internal Server Error"; }
+	rm -f "$tmp"
 	ok
 	;;
 "GET /thermostat/state")
