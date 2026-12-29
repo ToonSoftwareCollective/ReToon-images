@@ -2182,6 +2182,7 @@ async function loadStatus() {
   const rows = [['ReToon', s.version || 'own build'], ['Name', s.hostname], ['Address', s.ip], ['WiFi signal', s.wifi_signal ? `${s.wifi_signal} dBm` : '-'],
     ['Home Assistant', s.ha || '-'], ['MQTT', s.mqtt || '-'], ['Installation', s.boiler_link === 'ok' ? `${s.boiler_mode} — ${s.boiler_message}` : (s.boiler_message || 'not found')],
     ['Room', `${s.temperature} °C` + (s.humidity ? `, ${s.humidity} %` : '')], ['Running for', T`${Math.floor(s.uptime / 3600)} h ${Math.floor(s.uptime % 3600 / 60)} min`],
+    ['Data storage (/mnt/data)', s.data_free_mib == null || s.data_used_pct == null ? '-' : T`${s.data_free_mib.toFixed(2)} MiB free, ${s.data_used_pct.toFixed(1)}% used`],
     ['System', s.system]];
   if (s.m4) rows.splice(rows.length - 2, 0, ['Co-processor', s.m4]);
   $('#status').replaceChildren(...rows.map(([k, v]) => el('tr', {}, el('td', { textContent: k }), el('td', { textContent: v }))));
