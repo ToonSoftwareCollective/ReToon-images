@@ -1550,7 +1550,7 @@ const hwDefault = () => ({ setpoint: 0, program_enabled: false,
 const curveDefault = () => ({ cold: -10, cold_flow: 45, warm: 15, warm_flow: 30 });
 const thDefault = () => ({ sensors: ['toon'], presets: { comfort: 20, home: 18, sleep: 15, away: 12 },
   program_enabled: false, program: DAYS.map(() => [['07:00', 'comfort'], ['23:00', 'sleep']]),
-  preheat: true, max_preheat: 180, modulation: true, max_rate: 3, heat_start: 30, onoff_period: 20, frost: 5, hot_water: hwDefault(),
+  preheat: true, max_preheat: 360, preheat_v: 2, modulation: true, max_rate: 3, heat_start: 30, onoff_period: 20, frost: 5, hot_water: hwDefault(),
   max_flow_mode: 'boiler', max_flow: 45, max_flow_curve: curveDefault(), outside_entity: '',
   presets_cool: { comfort: 23, home: 24, sleep: 25, away: 28 }, cooling: coolDefault() });
 let th = thDefault();
@@ -1724,6 +1724,7 @@ function thRead() {
   th.flow = Math.min(80, Math.max(0, parseFloat($('#th-flow').value) || 0));
   if (th.flow && th.flow < 20) th.flow = 20;
   th.max_preheat = parseInt($('#th-maxpre').value) || 0;
+  th.preheat_v = 2;
   const num = (id, d, lo, hi) => { const v = parseFloat($(id).value); return isNaN(v) ? d : Math.min(hi, Math.max(lo, v)); };
   th.max_flow_mode = $('#th-maxmode').value;
   th.max_flow = num('#th-maxflow', 45, 20, 80);
@@ -1857,6 +1858,8 @@ async function loadThState() {
 async function loadThermostat() {
   try {
     const saved = await (await api('thermostat')).json();
+    /* 180 was the standard until 1.125 */
+    if (saved.max_preheat === 180 && !saved.preheat_v) saved.max_preheat = 360;
     th = { ...thDefault(), ...saved, presets: { ...thDefault().presets, ...(saved.presets || {}) } };
     if (!Array.isArray(th.sensors) || !th.sensors.length) th.sensors = ['toon'];
     if (!Array.isArray(th.program) || th.program.length !== 7) th.program = thDefault().program;

@@ -175,6 +175,19 @@ else
 	FAIL=1
 fi
 
+# starting early, with choices by hand and a power cut
+# shellcheck disable=SC2086
+if gcc -O1 -Wall -Wno-unused-function -DTH_TEST \
+	-DCONF_FILE='"data/early.json"' -DSAVE_FILE='"data/early.state"' \
+	-DVENDOR_FILE='"data/none.xml"' -DLOG_FILE='"data/early.log"' \
+	-DMEASURE_FILE='"data/early.csv"' -DREQUEST_FILE='"data/early.run"' -DREQUEST_KEPT='"data/early.kept"' \
+	-o "$W/earlytest" "$HERE/earlytest.c" $CJ -lm; then
+	./earlytest || FAIL=1
+else
+	echo "FAIL: earlytest does not build"
+	FAIL=1
+fi
+
 if [ -n "${KEEP:-}" ]; then
 	echo "output kept in $W"
 else

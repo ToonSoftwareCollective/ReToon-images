@@ -12,7 +12,8 @@
  *     "program_enabled": true,
  *     "program": [ [ ["07:00", "comfort"], ["23:00", "sleep"] ], ... ],
  *                                    seven days, Monday first
- *     "preheat": true, "max_preheat": 180,      minutes
+ *     "preheat": true, "max_preheat": 360, "preheat_v": 2,      minutes; 180
+ *                                    without preheat_v is the old standard: 360
  *     "modulation": true, "flow": 60, "frost": 5,
  *     "max_flow_mode": "fixed", "max_flow": 45,       or "curve":
  *     "max_flow_curve": { "cold": -10, "cold_flow": 45,
@@ -183,6 +184,7 @@
 #define AFTER_WATCH	90	/* minutes a stop is followed to the room's peak */
 #define STORE_TAU	20.0	/* minutes: how fast the heat in the radiators fades */
 #define AFTER_MIN_EQ	2.0	/* stored at a stop, at least, for a measurement */
+#define PREHEAT_STD	360	/* start at most this many minutes early */
 #define OFFSET_MAX	0.5	/* the offset may also lower the room this much */
 #define PH_LATE_MAX	120	/* minutes late, at most, counted for a start */
 #define PH_EXTRA_MIN	-60	/* minutes the learned correction of starting early */
@@ -220,7 +222,7 @@ struct th th = {
 
 /* settings */
 static double preset_temp[N_PRESETS] = { 20.0, 18.0, 15.0, 12.0 };
-static int program_on, preheat_on = 1, max_preheat = 180, modulation = 1;
+static int program_on, preheat_on = 1, max_preheat = PREHEAT_STD, modulation = 1;
 static double frost = 5.0;
 static double fixed_flow;		/* 0 = from the distance to the target */
 static int flow_ignored;		/* OpenTherm, but the flow asked for is not followed */
@@ -641,7 +643,7 @@ static void load_conf(void)
 	memcpy(preset_temp, std_temp, sizeof(preset_temp));
 	program_on = nsteps = 0;
 	preheat_on = modulation = 1;
-	max_preheat = 180;
+	max_preheat = PREHEAT_STD;
 	frost = 5.0;
 	fixed_flow = 0;
 	flow_ignored = 0;
@@ -734,6 +736,10 @@ static void load_conf(void)
 	o = cJSON_GetObjectItemCaseSensitive(doc, "max_preheat");
 	if (cJSON_IsNumber(o))
 		max_preheat = clampd(o->valuedouble, 0, 360);
+	/* the web page saves every setting, so 180, the standard until 1.125, is
+	   in most files without anybody having chosen it */
+	if (max_preheat == 180 && !cJSON_GetObjectItemCaseSensitive(doc, "preheat_v"))
+		max_preheat = PREHEAT_STD;
 	o = cJSON_GetObjectItemCaseSensitive(doc, "frost");
 	if (cJSON_IsNumber(o))
 		frost = clampd(o->valuedouble, 3, 12);
@@ -1622,6 +1628,10 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 	int minute_step;
 	static time_t last_minute;
 	static int was_preheating, from_settings, ph_noheat;
+	static int ph_cut;		/* started with too little time left: no lesson */
+	static int ph_hold;		/* what was chosen when it started early */
+	static double ph_from;
+	static time_t ph_skip;		/* no early start for this step */
 	double off;
 	time_t now = time(NULL);
 
@@ -1685,15 +1695,24 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 		} else if (hold) {
 			snprintf(th.until, sizeof(th.until), "%02d:%02d", steps[n].at % 1440 / 60,
 				 steps[n].at % 60);
-		} else {
-			if (a != last_step) {
+		}
+		if (hold != 2) {
+			time_t step_at = now + (time_t)to_next * 60 - tm.tm_sec;
+
+			if (!hold && a != last_step) {
 				last_step = a;
 				th.preset = steps[a].preset;
 				th.target = preset_value(th.preset);
 			}
 			th.eff_target = th.target;
+			/* a choice by hand after the early start began stops it: that
+			   is about now. One from before does not, the next step is
+			   as it was. */
+			if (was_preheating && hold &&
+			    (hold != ph_hold || fabs(th.target - ph_from) > 0.01))
+				ph_skip = ph_step_at;
 			/* start early for a warmer step */
-			if (preheat_on && room_ok && th.hvac && !th.season &&
+			if (labs((long)(step_at - ph_skip)) > 120 && preheat_on && room_ok && th.hvac && !th.season &&
 			    preset_value(steps[n].preset) > th.target + 0.05) {
 				double want = preset_value(steps[n].preset);
 				/* the water it will warm up with: the maximum for the flow
@@ -1717,6 +1736,9 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 					th.preheating = 1;
 					/* for the correction: the step, and when the room got there */
 					if (!was_preheating) {
+						ph_hold = hold;
+						ph_from = th.target;
+						ph_cut = need - to_next > 5;
 						ph_reached = 0;
 						ph_want = want;
 						ph_noheat = 0;
@@ -1739,8 +1761,9 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 		}
 	} else {
 		prog_preset = -1;
-		/* the program was switched off: what was chosen stays */
-		if (hold && hold_until)
+		/* the program was switched off: what was chosen stays (with only
+		   the clock missing, after a power cut, its end stays too) */
+		if (hold && hold_until && (!program_on || !nsteps))
 			hold_until = 0;
 	}
 
@@ -1764,7 +1787,7 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 			   cooled off again counts as late */
 			if (ph_reached && room_ok && room >= ph_want - 0.1) {
 				ph_learn(-fmin((ph_step_at - ph_reached) / 60.0, 60));	/* early */
-			} else {
+			} else if (!ph_cut) {
 				late_since = ph_step_at;	/* late: see when it gets there */
 				late_want = ph_want;
 			}
@@ -1787,7 +1810,9 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 	th.by_flow = opentherm && modulation && !flow_ignored;
 	th.pulse = !opentherm || flow_ignored;
 	if (room_ok && th.active) {
-		off = th.eff_target >= 18 ? th.offset : 0;
+		/* learned from 18 degrees up only (a set-back at night says
+		   little about the day), but it fits at every target */
+		off = th.offset;
 		th.out = th.eff_target - loss_at(th.eff_target) / th.factor +
 			 (th.eff_target - room - off) * max_rate / (60 * th.factor);
 		if (th.frost_active && th.out < 45)
