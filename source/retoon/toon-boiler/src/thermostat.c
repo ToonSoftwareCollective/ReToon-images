@@ -20,6 +20,8 @@
  *                         "warm": 15, "warm_flow": 30 },
  *     "max_rate": 3, "heat_start": 30, "outside_entity": "sensor.outside",
  *     "onoff_period": 20,                       minutes
+ *     "onoff_min": 2,            minutes: the shortest time it heats, 2-60
+ *     "only_switch": false,      true: something else runs the heating
  *     "flow_ignored": false,     true: OpenTherm, but the heat source does
  *                                not follow the water temperature asked for
  *     "hot_water": { "setpoint": 55, "program_enabled": true,
@@ -138,6 +140,17 @@
  * no heat when the room is OVER_STOP above the target. The boiler counts as
  * "full" while on.
  *
+ * A heat pump or an oil boiler on the contact wants long runs: "onoff_min"
+ * above PULSE_MIN. Stretching the pulse would give too much heat, so the
+ * minutes asked for are saved up instead: it starts when a run of that
+ * length is due, stops when it has been given, and a pause lasts at least as
+ * long as the shortest run (at most REST_MAX minutes).
+ *
+ * "only_switch" is for something behind the contact that decides by itself
+ * how long to heat (home automation with a heat pump): heat is asked for
+ * from HYSTERESIS below the target until as much above it, and nothing is
+ * learned, as the heat that comes is not what was asked for.
+ *
  * Some heat sources talk OpenTherm but do not follow the water temperature
  * asked for: a district heating set mostly delivers what the network gives.
  * The rule above would ask for lukewarm water near the target and keep the
@@ -210,6 +223,7 @@
 #define AUTO_MINUTES	30	/* past the limit this long: heat <-> cool */
 #define PERIOD_STD	20	/* on/off contact: minutes per pulse period */
 #define PULSE_MIN	2	/* minutes: the shortest pulse */
+#define REST_MAX	30	/* minutes: the longest pause kept after a long run */
 #define PULSE_GAP	3	/* minutes: the shortest pause (toon-boilerd waits 3) */
 #define OVER_STOP	0.5	/* degrees above the target: no pulse at all */
 
@@ -234,6 +248,8 @@ static double max_now;			/* the user's maximum this minute, 0 = none */
 static double max_rate = RATE_STD;
 static double heat_start = OUT_HEAT;
 static int onoff_period = PERIOD_STD;
+static int onoff_min = PULSE_MIN;	/* minutes: the shortest time it heats */
+static int only_switch;			/* something else runs the heating: learn nothing */
 static struct { int at, preset; } steps[MAX_STEPS];	/* at: minute of the week */
 static int nsteps;
 static double preset_cool[N_PRESETS] = { 23.0, 24.0, 25.0, 28.0 };
@@ -653,6 +669,8 @@ static void load_conf(void)
 	max_rate = RATE_STD;
 	heat_start = OUT_HEAT;
 	onoff_period = PERIOD_STD;
+	onoff_min = PULSE_MIN;
+	only_switch = 0;
 	hw_setpoint = 0;
 	hw_program_on = hw_nsteps = 0;
 	hw_keep_warm = 1;
@@ -730,6 +748,12 @@ static void load_conf(void)
 	o = cJSON_GetObjectItemCaseSensitive(doc, "onoff_period");
 	if (cJSON_IsNumber(o) && o->valuedouble > 0)
 		onoff_period = clampd(o->valuedouble, 10, 30);
+	o = cJSON_GetObjectItemCaseSensitive(doc, "onoff_min");
+	if (cJSON_IsNumber(o) && o->valuedouble > 0)
+		onoff_min = clampd(o->valuedouble, PULSE_MIN, 60);
+	o = cJSON_GetObjectItemCaseSensitive(doc, "only_switch");
+	if (cJSON_IsBool(o))
+		only_switch = cJSON_IsTrue(o);
 	o = cJSON_GetObjectItemCaseSensitive(doc, "max_rate");
 	if (cJSON_IsNumber(o) && o->valuedouble > 0)
 		max_rate = clampd(o->valuedouble, 0.5, 10.0);
@@ -1575,6 +1599,48 @@ static void pulse_step(double room, double max, time_t now, int minute)
 	pulse_len = len;
 }
 
+/*
+ * The contact with long runs ("onoff_min"): the minutes of heat the rule asks
+ * for are saved up. "due" is what the house is owed; a run starts when half a
+ * run is due and ends when half a run too much was given, so over the hours
+ * it is as much heat as the pulses give, in few long runs.
+ */
+static double due;
+static int long_at;			/* minutes in this run or pause */
+
+static void long_step(double room, double max, int minute)
+{
+	double duty = clampd(max > room + 1 ? (th.out - room) / (max - room) : 1, 0, 1);
+	int rest = onoff_min < REST_MAX ? onoff_min : REST_MAX;
+	int too_warm = room > th.eff_target + OVER_STOP, on = th.pulse_on;
+	double half = onoff_min * fmax(duty, 1 - duty) / 2;
+
+	if (pulse_at < 0) {
+		due = 0;
+		long_at = rest;		/* a fresh start does not wait */
+	}
+	pulse_at = 0;
+	if (minute) {
+		due = clampd(due + duty - (on ? 1 : 0), -onoff_min, onoff_min);
+		long_at++;
+	}
+	if (on) {
+		/* never shorter than asked for, also when it gets too warm */
+		if (pulse_heat >= onoff_min * 60 &&
+		    (too_warm || duty <= 0 || th.lag_stop || (duty < 1 && due <= -half)))
+			on = 0;
+	} else if (long_at >= rest && !too_warm && duty > 0 && !th.lag_nostart &&
+		   (duty >= 1 || due >= half)) {
+		on = 1;
+	}
+	if (on != th.pulse_on) {
+		long_at = 0;
+		pulse_heat = 0;
+	}
+	th.pulse_on = on;
+	pulse_len = (int)lround(duty * onoff_period);
+}
+
 /* one line of the measurement log; written out every MEASURE_FLUSH s */
 static void measure_minute(time_t now, double room, int heating, int opentherm)
 {
@@ -1647,6 +1713,13 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 	if (not_mine)
 		sensor_changed = 1;
 
+	/* what comes after the contact decides by itself: a plain switch around
+	   the target, and nothing to learn from */
+	int plain = only_switch && !opentherm;
+
+	if (plain)
+		sensor_changed = 1;
+
 	if (!isfinite(room))
 		room_ok = 0;		/* no reading: never heat on it */
 	if (!isfinite(outside))
@@ -1712,7 +1785,7 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 			    (hold != ph_hold || fabs(th.target - ph_from) > 0.01))
 				ph_skip = ph_step_at;
 			/* start early for a warmer step */
-			if (labs((long)(step_at - ph_skip)) > 120 && preheat_on && room_ok && th.hvac && !th.season &&
+			if (labs((long)(step_at - ph_skip)) > 120 && preheat_on && !plain && room_ok && th.hvac && !th.season &&
 			    preset_value(steps[n].preset) > th.target + 0.05) {
 				double want = preset_value(steps[n].preset);
 				/* the water it will warm up with: the maximum for the flow
@@ -1808,7 +1881,7 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 
 	/* the flow temperature, and with it whether heat is wanted */
 	th.by_flow = opentherm && modulation && !flow_ignored;
-	th.pulse = !opentherm || flow_ignored;
+	th.pulse = (!opentherm || flow_ignored) && !plain;
 	if (room_ok && th.active) {
 		/* learned from 18 degrees up only (a set-back at night says
 		   little about the day), but it fits at every target */
@@ -1879,15 +1952,20 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 	   the room to the target, do not start when even a short burst on top
 	   would pass it (on the last minute's average, not one reading) */
 	th.lag_stop = th.lag_nostart = 0;
-	if (n_after >= 3 && room_ok && th.active && !th.cooling && !th.frost_active &&
+	int shortest = th.pulse ? onoff_min : PULSE_MIN;
+
+	if (n_after >= 3 && !plain && room_ok && th.active && !th.cooling && !th.frost_active &&
 	    (!th.by_flow || th.out >= max - 1)) {
 		double r = room_m > 0 ? room_m : room, s_now = stored + heat_acc;
-		/* the swing of the shortest burst centred on the target */
-		double limit = th.eff_target + fmax(LAG_ALLOW, after * PULSE_MIN / 2);
+		/* the swing of the shortest burst centred on the target (a long
+		   run: at most OVER_STOP) */
+		double limit = th.eff_target +
+			       (shortest > PULSE_MIN ? clampd(after * shortest / 2, LAG_ALLOW, OVER_STOP) :
+				fmax(LAG_ALLOW, after * PULSE_MIN / 2));
 
-		th.lag_stop = heating && heat_since && now - heat_since >= PULSE_MIN * 60 &&
+		th.lag_stop = heating && heat_since && now - heat_since >= shortest * 60 &&
 			      r + after * s_now >= limit;
-		th.lag_nostart = !heating && r + after * (s_now + PULSE_MIN) >= limit;
+		th.lag_nostart = !heating && r + after * (s_now + shortest) >= limit;
 	}
 
 	/* a boiler whose own maximum is at or below the start point could never
@@ -1915,7 +1993,10 @@ void th_tick(int room_ok, double room, int heating, int opentherm, double max,
 		minute_step = pulse_at >= 0 && now - last_pulse >= 60;
 		if (pulse_at < 0 || minute_step)
 			last_pulse = now;
-		pulse_step(room, max, now, minute_step);
+		if (onoff_min > PULSE_MIN)
+			long_step(room, max, minute_step);
+		else
+			pulse_step(room, max, now, minute_step);
 	}
 	if (th.pulse)
 		th.want = th.pulse_on;
@@ -2044,7 +2125,7 @@ void th_state(FILE *f)
 		60 * th.factor * 60, th.loss * 60);
 	if (max_now > 0)
 		fprintf(f, "max_flow_now=%.1f\n", max_now);
-	fprintf(f, "flow_ignored=%d\n", flow_ignored);
+	fprintf(f, "flow_ignored=%d\nonoff_min=%d\nonly_switch=%d\n", flow_ignored, onoff_min, only_switch);
 	/* the loss by outside: degrees an hour per 10 degrees difference */
 	fprintf(f, "kloss_n=%d\nfrom_vendor=%d\nafter_n=%d\nlag_stop=%d\n", n_k, from_vendor,
 		n_after, th.lag_stop);

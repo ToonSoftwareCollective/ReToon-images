@@ -204,6 +204,11 @@
       <div class="card">
         <h2>Thermostat</h2>
         <div id="th-state" class="state"></div>
+        <div id="wz-offer" class="state ok" hidden><b>Set up the heating</b>
+          <p>A few short questions, and ReToon suggests the settings that suit your heating.</p>
+          <div class="row"><button type="button" class="primary" id="wz-offer-go">Help me choose</button>
+          <button type="button" class="ghost" id="wz-offer-no">Not now</button></div>
+        </div>
         <label class="check"><input type="checkbox" id="th-hvac">Thermostat on</label>
         <button type="button" id="th-resume" hidden>Back to the program now</button>
         <p class="hint">Off still protects against frost.</p>
@@ -335,6 +340,9 @@
       </div>
       <div class="card" data-col="2">
         <h2>Smart heating</h2>
+        <div class="row"><button type="button" class="primary" id="wz-open">Help me choose</button></div>
+        <p class="hint">Not sure what to fill in here? Answer a few questions about your heating; you see what would
+        change before anything is saved.</p>
         <label class="check"><input type="checkbox" id="th-preheat">Start early, so a warmer step of the program
         is reached on time</label>
         <label>Start at most this many minutes early <input id="th-maxpre" type="number" min="0" max="360" step="10"></label>
@@ -361,6 +369,15 @@
         is still cold. When the house cools faster than expected, it comes on again within the same cycle. Shorter: a
         steadier temperature, but it starts more often. Longer: fewer starts, for a slow system such as floor heating.
         Standard 20.</p>
+        <label>On/off heating or district heating: stays on for at least (minutes) <input id="th-min" type="number" min="2" max="60" step="1"></label>
+        <p class="hint">Standard 2. A heat pump or an oil boiler wants longer runs: 5 for an oil boiler, 15 to 20 for a
+        heat pump. Above 2 the cycle time does not count: it heats less often and longer, so the room temperature
+        varies a little more. It also finishes such a run when you lower the temperature; switching the thermostat off
+        stops it at once.</p>
+        <label class="check"><input type="checkbox" id="th-only">On/off contact: something else decides how long it heats</label>
+        <p class="hint">For home automation between the ReToon and the heating, for example with a heat pump. The ReToon then only
+        asks for heat below the target and stops above it: no short pulses, no early start, and it learns nothing from
+        heat it did not ask for.</p>
         <label>Frost protection below (°C) <input id="th-frost" type="number" min="3" max="12" step="0.5"></label>
         <p class="hint" id="th-learned"></p>
       </div>
@@ -730,6 +747,35 @@
   </div>
 </section>
 </main>
+
+<dialog id="wz">
+  <form method="dialog" id="wz-form">
+    <h2>Help me choose</h2>
+    <div id="wz-known" class="state"></div>
+    <label>What heats your house? <select id="wz-source">
+      <option value="gas">Gas boiler</option>
+      <option value="oil">Oil boiler</option>
+      <option value="heatpump">Heat pump</option>
+      <option value="district">District heating</option>
+      <option value="unknown">Something else, or I don't know</option></select></label>
+    <label>What does it heat with? <select id="wz-emit">
+      <option value="radiators">Radiators</option>
+      <option value="floor">Only floor heating</option>
+      <option value="both">Both, or something else</option></select></label>
+    <label id="wz-max-row">How warm may the water for the floor be (°C)? <input id="wz-max" type="number" min="25" max="55" step="1"></label>
+    <p class="hint" id="wz-max-hint">Look at the papers of your floor or your installer's advice. 40 is a careful choice.</p>
+    <label id="wz-who-row">Who decides how long it heats? <select id="wz-who">
+      <option value="retoon">The ReToon</option>
+      <option value="other">Something else, for example home automation</option></select></label>
+    <h3>What changes</h3>
+    <div id="wz-list"></div>
+    <p class="hint">Untick what you do not want. You can change every setting by hand later.</p>
+    <div class="row end">
+      <button type="button" id="wz-cancel">Cancel</button>
+      <button type="submit" class="primary" id="wz-use">Use these settings</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="copy-card-dialog">
   <form method="dialog" id="copy-card-form">

@@ -1658,6 +1658,8 @@ function drawThermostat() {
   maxShow();
   $('#th-rate').value = th.max_rate || 3;
   $('#th-period').value = th.onoff_period || 20;
+  $('#th-min').value = th.onoff_min || 2;
+  $('#th-only').checked = !!th.only_switch;
   $('#th-frost').value = th.frost;
 
   const others = () => th.sensors.filter(x => x !== 'toon');
@@ -1730,6 +1732,9 @@ function thRead() {
   th.max_flow = num('#th-maxflow', 45, 20, 80);
   th.heat_start = num('#th-start', 30, 20, 40);
   th.onoff_period = Math.round(num('#th-period', 20, 10, 30));
+  const least = Math.round(num('#th-min', 2, 2, 60));
+  if (least > 2) th.onoff_min = least; else delete th.onoff_min;
+  if ($('#th-only').checked) th.only_switch = true; else delete th.only_switch;
   th.max_flow_curve = { cold: num('#cv-cold', -10, -30, 30), cold_flow: num('#cv-cold-flow', 45, 20, 80),
     warm: num('#cv-warm', 15, -30, 30), warm_flow: num('#cv-warm-flow', 30, 20, 80) };
   th.max_rate = Math.min(10, Math.max(0.5, parseFloat($('#th-rate').value) || 3));
@@ -1751,11 +1756,97 @@ function thRead() {
   }
 }
 
+/* ---- "Help me choose": a few questions, settings that suit the answers ----
+ * The values come from simulated houses (radiators and floors, 12 to -5 outside). It only
+ * fills in settings that are on this page; nothing else looks at the answers. */
+let wzState = {}, wzNo = false;
+try { wzNo = localStorage.getItem('wzNo') === '1'; } catch (e) {}
+const wzOt = () => wzState.link !== 'ok' ? (th.external || th.connection === 'external' ? false : null) :
+  wzState.mode === 'opentherm' ? true : wzState.mode === 'onoff' ? false : null;	/* null: not known */
+function wzAnswers() {
+  return { source: $('#wz-source').value, emit: $('#wz-emit').value, who: $('#wz-who').value,
+    max: Math.min(55, Math.max(25, parseFloat($('#wz-max').value) || 40)) };
+}
+/* what the answers would change: [text, old, new, how] */
+function wzChanges(a) {
+  const ot = wzOt(), out = [], floor = a.emit === 'floor', hp = a.source === 'heatpump';
+  const add = (text, was, now, set) => { if (was !== now) out.push({ text, was, now, set }); };
+  const yes = v => T(v ? 'on' : 'off'), min = v => T`${v} minutes`;
+  if (a.source === 'unknown' && !floor) return out;
+  if (ot !== false) {
+    const dist = a.source === 'district';
+    if (a.source !== 'unknown')
+      add('The heat source does not follow the flow temperature', yes(!!th.flow_ignored), yes(dist),
+        () => { if (dist) th.flow_ignored = true; else delete th.flow_ignored; });
+    if (!dist) {
+      const start = hp || floor ? 25 : 30;
+      if (th.modulation) add('Start heating above', `${th.heat_start || 30} °C`, `${start} °C`, () => { th.heat_start = start; });
+      const mode = th.max_flow_mode || 'boiler';
+      if (floor && (mode === 'boiler' || (mode === 'fixed' && th.max_flow !== a.max)))
+        add('Highest flow temperature', mode === 'fixed' ? `${th.max_flow} °C` : T("the installation's own setting"), `${a.max} °C`,
+          () => { th.max_flow_mode = 'fixed'; th.max_flow = a.max; });
+    }
+  }
+  if (ot !== true && a.source !== 'unknown') {
+    const other = hp && a.who === 'other', least = other ? 2 : hp ? (floor ? 20 : 15) : a.source === 'oil' ? 5 : 2;
+    add('Something else decides how long it heats', yes(!!th.only_switch), yes(other),
+      () => { if (other) th.only_switch = true; else delete th.only_switch; });
+    add('Stays on for at least', min(th.onoff_min || 2), min(least),
+      () => { if (least > 2) th.onoff_min = least; else delete th.onoff_min; });
+  }
+  return out;
+}
+let wzList = [];
+function wzDraw() {
+  const a = wzAnswers(), ot = wzOt();
+  $('#wz-max-row').hidden = $('#wz-max-hint').hidden = a.emit !== 'floor' || ot === false || a.source === 'district';
+  $('#wz-who-row').hidden = a.source !== 'heatpump' || ot === true;
+  wzList = wzChanges(a);
+  for (const c of wzList) c.box = el('input', { type: 'checkbox', checked: true });
+  $('#wz-list').replaceChildren(...(wzList.length ? wzList.map(c => el('label', { className: 'check' }, c.box,
+    el('span', {}, el('span', { textContent: c.text }), `: ${c.was} → `, el('b', { textContent: c.now })))) :
+    [el('p', { textContent: 'Nothing: your settings suit this already.' })]));
+}
+function wzOpen() {
+  thRead();
+  const w = th.wizard || {}, ot = wzOt(), box = $('#wz-known');
+  $('#wz-source').value = w.source || (th.flow_ignored ? 'district' : 'gas');
+  $('#wz-emit').value = w.emit || 'radiators';
+  $('#wz-who').value = th.only_switch ? 'other' : 'retoon';
+  $('#wz-max').value = th.max_flow_mode === 'fixed' && th.max_flow <= 55 ? th.max_flow : 40;
+  box.replaceChildren(el('b', { textContent: ot === null ? 'The connection is not known yet' : ot ? 'Connected with OpenTherm' :
+    wzState.link === 'ok' ? 'Connected with the on/off contact' : 'External: through Home Assistant' }));
+  if (ot && wzState.ot_cool === '1') box.append(el('div', { textContent: 'It can cool too.' }));
+  wzDraw();
+  $('#wz').showModal();
+}
+for (const id of ['wz-source', 'wz-emit', 'wz-who', 'wz-max']) $('#' + id).addEventListener('change', wzDraw);
+$('#wz-open').onclick = $('#wz-offer-go').onclick = wzOpen;
+$('#wz-cancel').onclick = () => $('#wz').close();
+$('#wz-offer-no').onclick = () => {
+  wzNo = true;
+  $('#wz-offer').hidden = true;
+  try { localStorage.setItem('wzNo', '1'); } catch (e) {}
+};
+$('#wz-form').onsubmit = () => {
+  const a = wzAnswers();
+  /* an answer just typed is drawn only when its field is left */
+  if (JSON.stringify(wzChanges(a).map(c => c.text + c.now)) !== JSON.stringify(wzList.map(c => c.text + c.now))) { wzDraw(); return false; }
+  for (const c of wzList) if (c.box.checked) c.set();
+  th.wizard = { source: a.source, emit: a.emit };
+  drawThermostat();
+  $('#wz-offer').hidden = true;
+  $('#th-save').onclick();
+};
+
 async function loadThState() {
   let s;
   try { s = await (await api('thermostat/state')).json(); } catch (e) { return; }
   const box = $('#th-state'), row = (k, v) => el('div', {}, el('span', { textContent: k }), v);
   const on = s.hvac === 'heat', heating = s.heat === '1';
+  wzState = s;
+  /* offered once, on a ReToon that has not learned a house yet */
+  $('#wz-offer').hidden = !s.hvac || s.measured !== '0' || s.from_vendor === '1' || !!th.wizard || wzNo;
   $('#th-offset-now').textContent = !s.own ? '' : s.own_uncorrected && s.own_uncorrected !== s.own ?
     T`The ReToon measures ${(+s.own_uncorrected).toFixed(1)} °C; with the correction ${(+s.own).toFixed(1)} °C.` :
     T`The ReToon measures ${(+s.own).toFixed(1)} °C.`;
@@ -2782,7 +2873,7 @@ for (const id of ARMED) {
 const thTouch = ev => {
   /* the route to the boiler has buttons of its own (no thermostat setting;
      the external device next to it is one) */
-  if (ev.target.closest('#th-nav, #th-hvac, #th-resume, #th-save, #via-cable, #via-esp, #via-cable-box, #via-esp-box, #th-log-show, #th-measure-get')) return;
+  if (ev.target.closest('#th-nav, #th-hvac, #th-resume, #th-save, #wz-open, #wz-offer, #via-cable, #via-esp, #via-cable-box, #via-esp-box, #th-log-show, #th-measure-get')) return;
   if (ev.type === 'click' && !ev.target.closest('button, .picker div')) return;
   $('#th-save').disabled = false;
   $('#th-dirty').textContent = 'Not saved yet';
