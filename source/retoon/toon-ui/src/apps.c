@@ -581,6 +581,7 @@ static JSValue js_icon(JSContext *ctx, JSValueConst this, int argc, JSValueConst
 	if (!p)
 		return JS_UNDEFINED;
 	l = lv_label_create(p);
+	lv_label_set_text(l, "");	/* the default Text is not in the icon font */
 	v = JS_IsObject(opts) ? JS_GetPropertyStr(ctx, opts, "size") : JS_UNDEFINED;
 	if (JS_IsString(v))
 		sz = JS_ToCString(ctx, v);
@@ -1582,15 +1583,19 @@ static void screen_open(struct app *a, cJSON *cfg)
 	lv_obj_set_pos(l, S(24), S(20));
 
 	b = lv_button_create(screen_win);
-	lv_obj_set_size(b, S(140), S(48));
-	lv_obj_align(b, LV_ALIGN_TOP_RIGHT, -S(16), S(8));
+	/* away from the corner, where the edge around a Toon 1's screen is in
+	   the way; a touch beside it counts too */
+	lv_obj_set_size(b, S(84), S(52));
+	lv_obj_align(b, LV_ALIGN_TOP_RIGHT, -S(28), S(10));
+	lv_obj_set_ext_click_area(b, S(12));
 	lv_obj_set_style_bg_color(b, lv_color_hex(C_CARD_HI), 0);
 	lv_obj_set_style_shadow_width(b, 0, 0);
 	lv_obj_add_event_cb(b, screen_close, LV_EVENT_CLICKED, NULL);
 	l = lv_label_create(b);
-	lv_obj_set_style_text_font(l, f_body, 0);
+	lv_label_set_text(l, "");
+	lv_obj_set_style_text_font(l, i_mid, 0);
 	lv_obj_set_style_text_color(l, lv_color_hex(ui_text_on(C_CARD_HI)), 0);
-	lv_label_set_text(l, tr("Close"));
+	lv_label_set_text(l, mdi("mdi:close", "x"));
 	lv_obj_center(l);
 
 	screen_area = plain_box(screen_win);
@@ -1690,6 +1695,7 @@ lv_obj_t *apps_card(lv_obj_t *parent, cJSON *cfg, int w)
 		/* expand arrows in the top right corner: a tap opens the app's screen */
 		lv_obj_t *more = lv_label_create(root);
 
+		lv_label_set_text(more, "");
 		lv_obj_set_style_text_font(more, i_tiny, 0);
 		lv_obj_set_style_text_color(more, lv_color_hex(C_MUTED), 0);
 		lv_label_set_text(more, mdi("mdi:arrow-expand", "+"));
@@ -2910,7 +2916,7 @@ static void pic_poll(void)
 			p->err[0] = 0;
 			/* a picture that could not be decoded failed too (a camera
 			   that only streams may answer with something else) */
-			if (!p->stream)
+			if (!p->stream || p->brief)
 				p->failed = true;
 		}
 		pthread_mutex_unlock(&pic_lock);
@@ -2924,6 +2930,8 @@ static void pic_poll(void)
 		if (px) {
 			gif_free(&p->anim);	/* a still picture now */
 			pic_set(p, px, p->pw, p->ph);
+			if (p->brief)
+				p->failed = false;
 			free(px);
 		}
 		if (anim.n) {
@@ -2934,11 +2942,16 @@ static void pic_poll(void)
 			pic_set(p, anim.px[0], anim.w, anim.h);
 		}
 		for (struct pic_use *u = p->uses; u; u = u->next)
-			if (u->note && lv_obj_has_flag(u->note, LV_OBJ_FLAG_HIDDEN) == (p->failed && !p->buf)) {
-				if (p->failed && !p->buf)
+			if (u->note) {
+				bool hidden = lv_obj_has_flag(u->note, LV_OBJ_FLAG_HIDDEN);
+
+				if (p->failed && hidden) {
+					lv_label_set_text(u->note, tr(p->buf ? "Picture may be out of date" :
+								    "No picture from this camera"));
 					lv_obj_remove_flag(u->note, LV_OBJ_FLAG_HIDDEN);
-				else
+				} else if (!p->failed && !hidden) {
 					lv_obj_add_flag(u->note, LV_OBJ_FLAG_HIDDEN);
+				}
 			}
 		/* a stream is open only while it is on the screen, and an
 		   animation only moves then */
@@ -3281,7 +3294,7 @@ static JSValue js_image(JSContext *ctx, JSValueConst this, int argc, JSValueCons
 
 	for (p = pics; p; p = p->next)
 		if (!strcmp(p->url, url) && p->w == w && p->h == h && same(p->user, user) &&
-		    same(p->password, password) && p->stream == stream && !p->camera == !camera &&
+		    same(p->password, password) && !p->brief && p->stream == stream && !p->camera == !camera &&
 		    p->local == local)
 			break;
 	if (p) {
@@ -3355,54 +3368,66 @@ static JSValue js_image(JSContext *ctx, JSValueConst this, int argc, JSValueCons
 	return el_new(ctx, box ? box : o);
 }
 
-/*
- * A Home Assistant camera's snapshot (a message's picture, notify.c), fitted
- * into w x h: fetched once, fresh, over the Toon's own connection (scaled
- * down by Home Assistant to that size), and freed as soon as the object is
- * gone. NULL for an id that is not a camera's.
+/* A popup's camera: its own picture, never shared with an app card or a
+ * previous popup. The object owns its refresh options and is freed when
+ * it closes. A stream is started by pic_poll only while visible.
  */
-lv_obj_t *apps_camera_picture(lv_obj_t *parent, const char *camera, int w, int h)
+lv_obj_t *apps_camera_picture(lv_obj_t *parent, const char *camera, int w, int h,
+			      bool stream, int fps, int every)
 {
 	struct pic *p;
 	struct pic_use *u;
 	lv_obj_t *o;
+	unsigned count = 0;
 
 	if (!camera || strncmp(camera, "camera.", 7) || strlen(camera) >= 128 ||
 	    strpbrk(camera, "/?&# \"\\"))
 		return NULL;
+	for (p = pics; p; p = p->next)
+		count++;
+	if (count >= ALL_MAX_PICTURES)
+		return NULL;
+	p = calloc(1, sizeof(*p));
+	u = calloc(1, sizeof(*u));
+	if (!p || !u) {
+		free(p);
+		free(u);
+		return NULL;
+	}
+	p->url = strdup(camera);
+	p->camera = strdup(camera);
+	if (!p->url || !p->camera) {
+		free(p->url);
+		free(p->camera);
+		free(p);
+		free(u);
+		return NULL;
+	}
+	p->w = w;
+	p->h = h;
+	p->brief = true;
+	p->stream = stream;
+	p->fps = LV_CLAMP(1, fps, 10);
+	p->every = stream || every <= 0 ? 0 : LV_CLAMP(2, every, 3600);
+	p->next = pics;
+	pics = p;
 	o = lv_image_create(parent);
 	lv_obj_set_size(o, w, h);
 	lv_image_set_inner_align(o, LV_IMAGE_ALIGN_CENTER);
-	for (p = pics; p; p = p->next)
-		if (p->camera && !p->stream && !p->user && p->w == w && p->h == h && !strcmp(p->url, camera))
-			break;
-	if (!p) {
-		p = calloc(1, sizeof(*p));
-		p->url = strdup(camera);
-		p->camera = strdup(camera);
-		p->w = w;
-		p->h = h;
-		p->brief = true;
-		p->fps = 1;
-		p->next = pics;
-		pics = p;
-	}
-	u = calloc(1, sizeof(*u));
 	u->o = o;
 	u->p = p;
-	u->next = p->uses;
 	p->uses = u;
-	/* a camera without pictures (some only stream) says so */
+	/* Preserve the last frame on failure, but do not pass it off as live. */
 	u->note = lv_label_create(o);
 	lv_label_set_text(u->note, tr("No picture from this camera"));
 	lv_obj_set_style_text_color(u->note, lv_color_hex(C_MUTED), 0);
 	lv_obj_set_style_text_font(u->note, f_body, 0);
+	lv_obj_set_style_bg_color(u->note, lv_color_hex(C_CARD_HI), 0);
+	lv_obj_set_style_bg_opa(u->note, LV_OPA_COVER, 0);
 	lv_obj_center(u->note);
 	lv_obj_add_flag(u->note, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_add_event_cb(o, on_pic_delete, LV_EVENT_DELETE, u);
-	if (p->buf)
-		lv_image_set_src(o, p->buf);	/* the one before, until the new one is in */
-	if (!p->loading && !p->decoding)
+	if (!stream)
 		pic_fetch(p);
 	return o;
 }

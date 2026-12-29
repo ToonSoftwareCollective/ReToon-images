@@ -132,7 +132,7 @@
         <label>Theme <select name="theme_mode">
           <option value="night">Night</option>
           <option value="day">Day</option>
-          <option value="auto">Automatic</option>
+          <option value="auto">Automatic (sunrise and sunset)</option>
         </select></label>
         <div id="theme-times">
           <p class="hint">Automatic follows the sun in Home Assistant; without Home Assistant it uses these times.</p>
@@ -164,6 +164,7 @@
       <label>Go back after (seconds) <input name="home_after" inputmode="numeric" placeholder="10"></label>
       <label class="check"><input type="checkbox" name="page_anim">Slide the pages when swiping</label>
       <label class="check"><input type="checkbox" name="nav_icons_only">Show only icons in the navigation bar</label>
+      <label class="check"><input type="checkbox" name="nav_full">Buttons over the full height of the navigation bar</label>
       <h2>In the navigation bar</h2>
       <label class="check"><input type="checkbox" name="nav_ha">Home Assistant</label>
       <label class="check"><input type="checkbox" name="nav_mqtt">MQTT</label>

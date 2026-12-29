@@ -727,9 +727,10 @@ function tapEditor(c) {
   const out = [el('label', { textContent: 'When tapped' }, sel)];
   const act = el('div', { hidden: kind !== 'action' });
   /* the page to open: by its "path", which a page gets when it is chosen */
-  const page = el('select', {}, el('option', { value: '', textContent: '-' }),
+  const pages = (a) => el('select', {}, el('option', { value: '', textContent: '-' }),
     ...dash.views.map((v, i) => el('option', { value: i, textContent: (v.title || T`Page ${i + 1}`) + (v.subview && i ? ' (' + T('from a card') + ')' : ''),
-      selected: kind === 'navigate' && !!v.path && (ta.navigation_path || '').split('/').pop() === v.path })));
+      selected: a.action === 'navigate' && !!v.path && (a.navigation_path || '').split('/').pop() === v.path })));
+  const page = pages(ta);
   page.onchange = () => {
     const v = dash.views[page.value];
     c.tap_action = v ? { action: 'navigate', navigation_path: '/' + pagePath(v) } : { action: 'navigate' };
@@ -777,6 +778,27 @@ function tapEditor(c) {
   };
   if (kind === 'action') fill();
   out.push(act);
+  /* a long press: a group's members unless something else is chosen; an
+     action made as code or in Home Assistant stays as it is */
+  const ha = c.hold_action || {};
+  const held = ha.action === 'none' || ha.action === 'navigate' ? ha.action : ha.action && ha.action !== 'more-info' ? 'other' : '';
+  const hold = el('select', {}, [['', "Show a group's members"], ['navigate', 'Open a page'], ['none', 'The same as a tap'],
+    ...(held === 'other' ? [['other', 'As in the code']] : [])]
+    .map(([k, v]) => el('option', { value: k, textContent: v, selected: held === k })));
+  const hpage = pages(ha);
+  const hnav = el('label', { textContent: 'Page', hidden: held !== 'navigate' }, hpage);
+  hpage.onchange = () => {
+    const v = dash.views[hpage.value];
+    c.hold_action = v ? { action: 'navigate', navigation_path: '/' + pagePath(v) } : { action: 'navigate' };
+  };
+  hold.onchange = () => {
+    if (!hold.value) delete c.hold_action;
+    else if (hold.value === 'none') c.hold_action = { action: 'none' };
+    else if (hold.value === 'navigate') hpage.onchange();
+    else c.hold_action = ha;
+    hnav.hidden = hold.value !== 'navigate';
+  };
+  out.push(el('label', { textContent: 'On a long press' }, hold), hnav);
   return out;
 }
 
@@ -891,6 +913,24 @@ function editCard(cards, index, at) {
           kids.push(el('label', { textContent: 'Buttons under the thermostat' }, bs));
           if (own) kids.push(el('p', { className: 'hint', textContent: 'With the buttons comes the week program button. None: only the temperature, set with − and + (or from Home Assistant).' }));
           if (feat.type) kids.push(optionPicker(c, feat));
+          if (c.style !== 'classic') {
+            const flag = (key, label) => {
+              const i = el('input', { type: 'checkbox', checked: c[key] !== false });
+              i.onchange = () => { if (i.checked) delete c[key]; else c[key] = false; };
+              kids.push(el('label', { className: 'check' }, i, label));
+            };
+            flag('show_name', 'Show the name (without it: larger buttons)');
+            if (own && !none) flag('show_program', 'Show the week program button');
+            /* a tap beside the ring: a page with more about the heating */
+            const ta = c.tap_action || {}, go = el('select', {}, el('option', { value: '', textContent: 'Nothing' }),
+              ...dash.views.map((v, i) => el('option', { value: i, textContent: (v.title || T`Page ${i + 1}`) + (v.subview && i ? ' (' + T('from a card') + ')' : ''),
+                selected: ta.action === 'navigate' && !!v.path && (ta.navigation_path || '').split('/').pop() === v.path })));
+            go.onchange = () => {
+              const v = go.value === '' ? null : dash.views[go.value];
+              if (v) c.tap_action = { action: 'navigate', navigation_path: '/' + pagePath(v) }; else delete c.tap_action;
+            };
+            if (!c.tap_action || ta.action === 'navigate') kids.push(el('label', { textContent: 'A tap beside the ring opens' }, go));
+          }
 
           if (c.style === 'classic') {
             const ro = el('input', { type: 'checkbox', checked: c.read_only === true });
@@ -1034,7 +1074,7 @@ function editCard(cards, index, at) {
     }
     if (c.tap_action && c.tap_action.action === 'perform-action' && !/^[a-z_]+\.[a-z0-9_]+$/.test(c.tap_action.perform_action || ''))
       return alert('Give the action as domain.action, for example script.turn_on.');
-    if (c.tap_action && c.tap_action.action === 'navigate' && !c.tap_action.navigation_path)
+    if ([c.tap_action, c.hold_action].some((a) => a && a.action === 'navigate' && !a.navigation_path))
       return alert('Choose the page to open.');
     if (c.type !== 'thermostat' && c.type !== 'custom:toon-clock') delete c.style;
     if (c.type !== 'custom:toon-clock' || c.style !== 'analog') { for (const k of ['seconds', 'dial_color', 'hands_color', 'marks_color', 'minute_marks_color']) delete c[k]; }
@@ -1282,7 +1322,7 @@ async function loadSettings() {
   const off = $('#f-off'); off.sleep_off.checked = s.sleep_off === '1'; off.off_from.value = s.off_from || ''; off.off_to.value = s.off_to || '';
   const theme = $('#f-theme');
   for (const [key, fallback] of Object.entries(themeDefaults)) theme.elements[key].value = s[key] || fallback; theme.dim_night.checked = s.dim_night === '1'; themeTimes();
-  const hp = $('#f-home'); hp.home_auto.checked = s.home_auto !== '0'; hp.home_after.value = s.home_after || 10; hp.page_anim.checked = s.page_anim !== '0'; hp.nav_icons_only.checked = s.nav_icons_only === '1';
+  const hp = $('#f-home'); hp.home_auto.checked = s.home_auto !== '0'; hp.home_after.value = s.home_after || 10; hp.page_anim.checked = s.page_anim !== '0'; hp.nav_icons_only.checked = s.nav_icons_only === '1'; hp.nav_full.checked = s.nav_full === '1';
   for (const key of ['nav_mqtt', 'nav_ha', 'nav_clock'])
     hp.elements[key].checked = s[key] !== '0';
   settingsLoaded();
@@ -2047,7 +2087,7 @@ const saveUi = async ev => {
   const theme = Object.fromEntries(Object.entries(themeDefaults).map(([key, fallback]) => [key,
     (ev.currentTarget.id === 'f-theme' ? $('#f-theme').elements[key].value : lastSettings[key]) || fallback]));
   try {
-    await api('settings/ui', lines({ brightness: Math.min(100, Math.max(5, parseInt(f.brightness.value) || 80)), dim_after: parseInt(f.dim_after.value) || 0, dim_level: Math.min(100, Math.max(0, isNaN(parseInt(f.dim_level.value)) ? 10 : parseInt(f.dim_level.value))), dim_grey: f.dim_grey.checked ? 1 : 0, dim_touch: f.dim_touch.checked ? 1 : 0, dim_night: $('#f-theme').dim_night.checked ? 1 : 0, sleep_off: o.sleep_off.checked ? 1 : 0, off_from: o.off_from.value || '', off_to: o.off_to.value || '', home_auto: h.home_auto.checked ? 1 : 0, home_after: Math.min(3600, Math.max(3, parseInt(h.home_after.value) || 10)), page_anim: h.page_anim.checked ? 1 : 0, nav_icons_only: h.nav_icons_only.checked ? 1 : 0,
+    await api('settings/ui', lines({ brightness: Math.min(100, Math.max(5, parseInt(f.brightness.value) || 80)), dim_after: parseInt(f.dim_after.value) || 0, dim_level: Math.min(100, Math.max(0, isNaN(parseInt(f.dim_level.value)) ? 10 : parseInt(f.dim_level.value))), dim_grey: f.dim_grey.checked ? 1 : 0, dim_touch: f.dim_touch.checked ? 1 : 0, dim_night: $('#f-theme').dim_night.checked ? 1 : 0, sleep_off: o.sleep_off.checked ? 1 : 0, off_from: o.off_from.value || '', off_to: o.off_to.value || '', home_auto: h.home_auto.checked ? 1 : 0, home_after: Math.min(3600, Math.max(3, parseInt(h.home_after.value) || 10)), page_anim: h.page_anim.checked ? 1 : 0, nav_icons_only: h.nav_icons_only.checked ? 1 : 0, nav_full: h.nav_full.checked ? 1 : 0,
       nav_mqtt: h.nav_mqtt.checked ? 1 : 0, nav_ha: h.nav_ha.checked ? 1 : 0, nav_clock: h.nav_clock.checked ? 1 : 0,
       ...theme,
       /* the old setting for every thermostat card (now per card): kept */

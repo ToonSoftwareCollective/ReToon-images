@@ -28,6 +28,13 @@
  *                    in the popup (always a popup then), fetched once over
  *                    the Toon's own connection when it opens and freed when
  *                    it closes. An app only for a camera its manifest lists.
+ *   camera_size      "full": the picture over the whole screen, the text and
+ *                    the buttons on top of it; a tap closes it (with buttons
+ *                    only the cross does)
+ *   stream           true: show MJPEG from the camera while the popup is open
+ *   fps              stream decode limit, 1..10 (default 2); use a small substream
+ *   every            refresh snapshots every 2..3600 seconds; 0 (default): once.
+ *                    Ignored with stream; fps does not limit incoming traffic.
  *
  * A "{s}" in the title or message shows the seconds left until it goes by
  * itself (a timeout), counting down: "Restart in {s} s".
@@ -59,7 +66,8 @@ struct note {
 	char title[96], message[480], icon[64], tag[64], sound[160], camera[128];
 	char buttons[MAX_BUTTONS][32];
 	int nbuttons, level, timeout, volume;
-	bool popup;
+	int every, fps;
+	bool popup, full, stream;
 	notify_cb cb;		/* an app's: told once, at the end */
 	void *user;
 	uint32_t until;		/* 0: stays */
@@ -228,6 +236,7 @@ static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, uint32_t color, 
 {
 	lv_obj_t *l = lv_label_create(parent);
 
+	lv_label_set_text(l, "");	/* clear LVGL's default Text before choosing an icon font */
 	lv_obj_set_style_text_font(l, font, 0);
 	lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
 	lv_label_set_text(l, text);
@@ -395,6 +404,77 @@ static lv_obj_t *button(lv_obj_t *parent, const char *text, uint32_t color, intp
 	return b;
 }
 
+/* a camera over the whole screen: the picture, on top of it a bar with the
+   icon, the text and the cross, and at the bottom the buttons */
+static void full_picture(struct note *n)
+{
+	lv_obj_t *pic, *bar, *l, *x;
+
+	lv_obj_set_style_bg_opa(popup_obj, LV_OPA_COVER, 0);
+	pic = apps_camera_picture(popup_obj, n->camera, SCREEN_W, SCREEN_H,
+				  n->stream, n->fps, n->every);
+	if (pic)
+		lv_obj_remove_flag(pic, LV_OBJ_FLAG_CLICKABLE);	/* the tap is popup_obj's */
+	if (!n->nbuttons)
+		lv_obj_add_event_cb(popup_obj, popup_button, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+
+	bar = lv_obj_create(popup_obj);
+	lv_obj_remove_style_all(bar);
+	lv_obj_remove_flag(bar, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_size(bar, SCREEN_W, LV_SIZE_CONTENT);
+	lv_obj_set_style_bg_color(bar, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(bar, LV_OPA_60, 0);
+	lv_obj_set_style_pad_hor(bar, S(20), 0);
+	lv_obj_set_style_pad_ver(bar, S(8), 0);
+	lv_obj_set_style_pad_column(bar, S(16), 0);
+	lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+	lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	label(bar, i_mid, level_color(n->level), mdi(n->icon, level_icon[n->level]));
+	/* white on the dark bar, in a light theme too */
+	if (n->title[0]) {
+		l = text_label(bar, f_mid, 0xffffff, n, n->title, 1);
+		if (!n->message[0]) {
+			lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+			lv_obj_set_flex_grow(l, 1);
+		} else {
+			lv_obj_set_style_max_width(l, SCREEN_W / 2, 0);
+		}
+	}
+	if (n->message[0] || !n->title[0]) {
+		l = text_label(bar, f_body, 0xffffff, n, n->message[0] ? n->message : n->camera, 1);
+		lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+		lv_obj_set_style_max_height(l, S(80), 0);
+		lv_obj_set_flex_grow(l, 1);
+	}
+	x = lv_button_create(bar);
+	lv_obj_set_size(x, S(56), S(56));
+	lv_obj_set_style_bg_opa(x, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_shadow_width(x, 0, 0);
+	lv_obj_add_event_cb(x, popup_button, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+	lv_obj_center(label(x, i_mid, 0xffffff, mdi("mdi:close", "x")));
+
+	if (n->nbuttons) {
+		bar = lv_obj_create(popup_obj);
+		lv_obj_remove_style_all(bar);
+		lv_obj_set_size(bar, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+		lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+		lv_obj_set_style_pad_column(bar, S(16), 0);
+		lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, -S(20));
+		for (int i = 0; i < n->nbuttons; i++)
+			button(bar, n->buttons[i], i ? C_CARD_HI : level_color(n->level), i);
+	}
+}
+
+/* when it goes by itself, and its alarm */
+static void popup_clock(struct note *n)
+{
+	n->until = n->timeout > 0 ? now_ms() + n->timeout * 1000u : 0;
+	if (!strcmp(n->sound, "alarm") && !n->alarm_end) {
+		n->alarm_end = now_ms() + ALARM_MAX_MS;
+		n->alarm_next = 0;
+	}
+}
+
 static void show_popup(void)
 {
 	struct note *n = popups[0];
@@ -410,6 +490,12 @@ static void show_popup(void)
 	lv_obj_set_style_bg_opa(popup_obj, LV_OPA_60, 0);
 	lv_obj_add_flag(popup_obj, LV_OBJ_FLAG_CLICKABLE);
 	lv_obj_remove_flag(popup_obj, LV_OBJ_FLAG_SCROLLABLE);
+
+	if (n->full) {
+		full_picture(n);
+		popup_clock(n);
+		return;
+	}
 
 	card = lv_obj_create(popup_obj);
 	lv_obj_remove_style_all(card);
@@ -456,10 +542,11 @@ static void show_popup(void)
 		lv_obj_set_width(l, LV_PCT(100));
 	}
 
-	/* the camera's snapshot: 16:9 in the width of the card, a grey area
+	/* the camera's picture: 16:9 in the width of the card, a grey area
 	   until it is in */
 	if (n->camera[0]) {
-		lv_obj_t *pic = apps_camera_picture(card, n->camera, w - 2 * S(28), S(288));
+		lv_obj_t *pic = apps_camera_picture(card, n->camera, w - 2 * S(28), S(288),
+					     n->stream, n->fps, n->every);
 
 		if (pic) {
 			lv_obj_set_style_bg_color(pic, lv_color_hex(C_CARD_HI), 0);
@@ -480,12 +567,7 @@ static void show_popup(void)
 		button(row, tr("Close"), C_CARD_HI, -1);
 	for (int i = 0; i < n->nbuttons; i++)
 		button(row, n->buttons[i], i ? C_CARD_HI : level_color(n->level), i);
-
-	n->until = n->timeout > 0 ? now_ms() + n->timeout * 1000u : 0;
-	if (!strcmp(n->sound, "alarm") && !n->alarm_end) {
-		n->alarm_end = now_ms() + ALARM_MAX_MS;
-		n->alarm_next = 0;
-	}
+	popup_clock(n);
 }
 
 /* in line; first: in front of the one on the screen */
@@ -540,6 +622,20 @@ static void drop_tag(const char *tag)
 		}
 }
 
+/* Use el.image's option names, with a lower default stream rate. */
+static void camera_options(struct note *n, const cJSON *o)
+{
+	cJSON *v;
+
+	n->stream = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(o, "stream"));
+	n->fps = 2;
+	if (cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(o, "fps")))
+		n->fps = LV_CLAMP(1, v->valueint, 10);
+	n->every = 0;
+	if (!n->stream && cJSON_IsNumber(v = cJSON_GetObjectItemCaseSensitive(o, "every")) && v->valueint > 0)
+		n->every = LV_CLAMP(2, v->valueint, 3600);
+}
+
 bool notify_show(const char *json, notify_cb cb, void *user)
 {
 	cJSON *o = cJSON_Parse(json), *v;
@@ -566,6 +662,9 @@ bool notify_show(const char *json, notify_cb cb, void *user)
 	str(o, "tag", n->tag, sizeof(n->tag));
 	str(o, "sound", n->sound, sizeof(n->sound));
 	str(o, "camera", n->camera, sizeof(n->camera));
+	str(o, "camera_size", buf, sizeof(buf));
+	n->full = n->camera[0] && !strcmp(buf, "full");
+	camera_options(n, o);
 	str(o, "level", buf, sizeof(buf));
 	n->level = !strcmp(buf, "alert") ? L_ALERT : !strcmp(buf, "warning") ? L_WARNING : L_INFO;
 	str(o, "style", style, sizeof(style));

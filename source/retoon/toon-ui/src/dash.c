@@ -138,8 +138,9 @@ static lv_obj_t *text(lv_obj_t *parent, const lv_font_t *font, uint32_t color, c
 {
 	lv_obj_t *l = lv_label_create(parent);
 
-	lv_label_set_text(l, s ? s : "");	/* first: the default text has letters icon fonts lack */
+	lv_label_set_text(l, "");	/* neither default text nor icon text in the wrong font */
 	lv_obj_set_style_text_font(l, font, 0);
+	lv_label_set_text(l, s ? s : "");
 	lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
 	return l;
 }
@@ -792,18 +793,79 @@ static bool group_open(struct card *c)
 	return true;
 }
 
+static bool do_action(struct card *c, cJSON *ta);
+
 /* a long press: Home Assistant's hold_action, more-info by default; for
-   ReToon only a group's window (anything else has no window here) */
+   ReToon a group's window (anything else has no window here), a page or an
+   action of its own */
 static void on_hold(lv_event_t *ev)
 {
 	struct card *c = lv_event_get_user_data(ev);
 	cJSON *ha = cJSON_GetObjectItemCaseSensitive(c->cfg, "hold_action");
 	const char *action = jstr(ha, "action");
 
-	if (action && strcmp(action, "more-info"))
+	if (action && strcmp(action, "more-info")) {
+		/* the page may be gone before the finger is: what is under it
+		   then gets nothing */
+		if (do_action(c, ha))
+			lv_indev_wait_release(lv_indev_active());
 		return;
+	}
 	if (group_open(c))
 		c->held = true;		/* the release after it is no tap */
+}
+
+/* "navigate" and "perform-action", for a tap and a long press; false: the
+   action is another one */
+static bool do_action(struct card *c, cJSON *ta)
+{
+	const char *action = jstr(ta, "action");
+
+	if (action && !strcmp(action, "navigate")) {
+		const char *path = jstr(ta, "navigation_path"), *last;
+		int i = 0;
+		cJSON *v;
+
+		if (!path)
+			return true;
+		/* Home Assistant's "/dashboard/page": the last part is the
+		   page's "path", or its number (counted from 0) */
+		last = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+		cJSON_ArrayForEach(v, cJSON_GetObjectItemCaseSensitive(doc, "views")) {
+			const char *vp = jstr(v, "path");
+
+			if (i < nviews && vp && !strcmp(vp, last)) {
+				dash_show(i);
+				return true;
+			}
+			i++;
+		}
+		if (*last >= '0' && *last <= '9' && atoi(last) < nviews)
+			dash_show(atoi(last));
+		return true;
+	}
+	if (action && (!strcmp(action, "perform-action") || !strcmp(action, "call-service"))) {
+		const char *svc = jstr(ta, "perform_action");
+		cJSON *data = cJSON_GetObjectItemCaseSensitive(ta, "data");
+		cJSON *target = cJSON_GetObjectItemCaseSensitive(ta, "target");
+		const char *ent = jstr(target, "entity_id");
+		char d[64];
+
+		if (!svc)
+			svc = jstr(ta, "service");
+		if (!svc || !strchr(svc, '.'))
+			return true;
+		if (!data)
+			data = cJSON_GetObjectItemCaseSensitive(ta, "service_data");
+		if (!ent)
+			ent = jstr(data, "entity_id");
+		domain_of(svc, d, sizeof(d));
+		if (ask_first(c, ta, d, strchr(svc, '.') + 1, ent, data))
+			return true;
+		ha_call(d, strchr(svc, '.') + 1, ent, data ? cJSON_Duplicate(data, 1) : NULL);
+		return true;
+	}
+	return false;
 }
 
 static void do_tap(struct card *c)
@@ -821,50 +883,8 @@ static void do_tap(struct card *c)
 		group_open(c);	/* only a group has something to show here */
 		return;
 	}
-	if (action && !strcmp(action, "navigate")) {
-		const char *path = jstr(ta, "navigation_path"), *last;
-		int i = 0;
-		cJSON *v;
-
-		if (!path)
-			return;
-		/* Home Assistant's "/dashboard/page": the last part is the
-		   page's "path", or its number (counted from 0) */
-		last = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
-		cJSON_ArrayForEach(v, cJSON_GetObjectItemCaseSensitive(doc, "views")) {
-			const char *vp = jstr(v, "path");
-
-			if (i < nviews && vp && !strcmp(vp, last)) {
-				dash_show(i);
-				return;
-			}
-			i++;
-		}
-		if (*last >= '0' && *last <= '9' && atoi(last) < nviews)
-			dash_show(atoi(last));
+	if (do_action(c, ta))
 		return;
-	}
-	if (action && (!strcmp(action, "perform-action") || !strcmp(action, "call-service"))) {
-		const char *svc = jstr(ta, "perform_action");
-		cJSON *data = cJSON_GetObjectItemCaseSensitive(ta, "data");
-		cJSON *target = cJSON_GetObjectItemCaseSensitive(ta, "target");
-		const char *ent = jstr(target, "entity_id");
-		char d[64];
-
-		if (!svc)
-			svc = jstr(ta, "service");
-		if (!svc || !strchr(svc, '.'))
-			return;
-		if (!data)
-			data = cJSON_GetObjectItemCaseSensitive(ta, "service_data");
-		if (!ent)
-			ent = jstr(data, "entity_id");
-		domain_of(svc, d, sizeof(d));
-		if (ask_first(c, ta, d, strchr(svc, '.') + 1, ent, data))
-			return;
-		ha_call(d, strchr(svc, '.') + 1, ent, data ? cJSON_Duplicate(data, 1) : NULL);
-		return;
-	}
 	/* url, assist...: not on the Toon, and certainly no reason to switch */
 	if (action && strcmp(action, "toggle"))
 		return;
@@ -889,6 +909,15 @@ static void do_tap(struct card *c)
 		ha_call("climate", !strcmp(s, "off") ? "turn_on" : "turn_off", c->ent, NULL);
 	}
 	/* locks, covers and alarms are not switched by a plain tap */
+}
+
+/* a card whose tap has no usual thing (the thermostat's dial): only what
+   its tap_action says */
+static void on_card_action(lv_event_t *ev)
+{
+	struct card *c = lv_event_get_user_data(ev);
+
+	do_action(c, cJSON_GetObjectItemCaseSensitive(c->cfg, "tap_action"));
 }
 
 static void on_tap(lv_event_t *ev)
@@ -2103,12 +2132,18 @@ static lv_obj_t *heading(lv_obj_t *parent, cJSON *cfg, int w)
 
 /* the height of the thermostat card with a ring of this size, with or
    without the row of buttons under it */
+/* "show_name": false: no icon, name and "Room", and what that leaves goes to
+   the buttons */
+static bool dial_roomy;
+
+static int dial_top(void) { return dial_roomy ? S(14) : S(46); }
+static int dial_round(int dia) { return dial_roomy ? S(82) : dia < S(260) ? S(48) : S(54); }
+static int dial_row(void) { return dial_roomy ? S(78) : S(44); }
+
 static int dial_height(int dia, bool row)
 {
-	int bh = dia < S(260) ? S(48) : S(54);
-
-	return S(46) + dia / 2 + (int)(dia / 2 * 0.707) + S(14) + bh + S(16) +
-	       (row ? S(44) + S(16) : 0);
+	return dial_top() + dia / 2 + (int)(dia / 2 * 0.707) + S(14) + dial_round(dia) + S(16) +
+	       (row ? dial_row() + S(16) : 0);
 }
 
 /* a thermostat card's own height: a whole number of tile rows, so it lines
@@ -2138,8 +2173,11 @@ static lv_obj_t *thermostat(lv_obj_t *parent, cJSON *cfg, const char *entity, in
 	struct card *c = new_card(cfg, entity);
 	cJSON *f;
 	bool with_row = thermostat_buttons(cfg, entity);
-	int dia = LV_CLAMP(S(190), w - S(150), S(330)), h, top = S(46);
+	int dia = LV_CLAMP(S(190), w - S(150), S(330)), h, top;
 	int want = fit_h ? fit_h : thermostat_height(w);
+
+	dial_roomy = cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cfg, "show_name"));
+	top = dial_top();
 	/* smaller to fit, larger is not needed */
 	while (want && dia > S(190) && dial_height(dia, with_row) > want)
 		dia -= 2;
@@ -2149,18 +2187,28 @@ static lv_obj_t *thermostat(lv_obj_t *parent, cJSON *cfg, const char *entity, in
 	int cy = top + dia / 2;
 	int gap = (int)(dia / 2 * 0.707);	/* where the open part of the ring starts */
 	bool small = dia < S(260);
-	int bh = small ? S(48) : S(54);		/* the round - and + */
+	int bh = dial_round(dia);		/* the round - and + */
+	int rh = dial_row();
 	int sy = cy + gap + S(14);		/* their top: just under the ring's ends */
-	int py = h - S(44) - S(16);		/* the presets, at the bottom */
+	int py = h - rh - S(16);		/* the presets, at the bottom */
+	bool roomy = dial_roomy;
 	lv_obj_t *o, *l, *row, *b;
 
+	dial_roomy = false;
 	c->root = panel(parent, w, h);
-	c->icon = text(c->root, i_small, C_MUTED, "");
-	lv_obj_set_pos(c->icon, S(16), S(14));
-	c->name = text(c->root, f_body, C_TEXT, "");
-	lv_label_set_long_mode(c->name, LV_LABEL_LONG_DOT);
-	lv_obj_set_size(c->name, w / 2 - S(60), S(24));
-	lv_obj_set_pos(c->name, S(52), S(15));
+	/* a tap beside the ring: only an action of the card's own */
+	if (cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(cfg, "tap_action"))) {
+		lv_obj_add_flag(c->root, LV_OBJ_FLAG_CLICKABLE);
+		lv_obj_add_event_cb(c->root, on_card_action, LV_EVENT_CLICKED, c);
+	}
+	if (!roomy) {
+		c->icon = text(c->root, i_small, C_MUTED, "");
+		lv_obj_set_pos(c->icon, S(16), S(14));
+		c->name = text(c->root, f_body, C_TEXT, "");
+		lv_label_set_long_mode(c->name, LV_LABEL_LONG_DOT);
+		lv_obj_set_size(c->name, w / 2 - S(60), S(24));
+		lv_obj_set_pos(c->name, S(52), S(15));
+	}
 	c->mode = text(c->root, f_small, C_MUTED, "");
 	lv_obj_set_style_text_align(c->mode, LV_TEXT_ALIGN_RIGHT, 0);
 	lv_obj_set_size(c->mode, w / 2 - S(8), S(22));
@@ -2192,8 +2240,10 @@ static lv_obj_t *thermostat(lv_obj_t *parent, cJSON *cfg, const char *entity, in
 	lv_obj_set_style_line_color(c->dot, lv_color_hex(0xffd54f), 0);
 	lv_obj_add_flag(c->dot, LV_OBJ_FLAG_HIDDEN);
 
-	l = text(c->root, f_small, C_MUTED, tr("Room"));
-	lv_obj_align(l, LV_ALIGN_TOP_MID, 0, cy - (small ? S(62) : S(96)));
+	if (!roomy) {
+		l = text(c->root, f_small, C_MUTED, tr("Room"));
+		lv_obj_align(l, LV_ALIGN_TOP_MID, 0, cy - (small ? S(62) : S(96)));
+	}
 	c->big = text(c->root, small ? f_mid : f_big, C_TEXT, "–");
 	lv_obj_align(c->big, LV_ALIGN_TOP_MID, 0, cy - (small ? S(42) : S(76)));
 
@@ -2254,17 +2304,18 @@ static lv_obj_t *thermostat(lv_obj_t *parent, cJSON *cfg, const char *entity, in
 	}
 	/* ReToon's own: the week program on/off at the end of the preset row,
 	   a margin around it counts as the button too */
-	bh = !strcmp(entity, "toon.thermostat") ? S(56) : 0;
+	bh = !strcmp(entity, "toon.thermostat") &&
+	     !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(cfg, "show_program")) ? S(56) : 0;
 	if (bh) {
 		c->prog = small_button(c->root, mdi("mdi:calendar-clock", "P"), i_mid);
-		lv_obj_set_size(c->prog, bh, S(44));
+		lv_obj_set_size(c->prog, bh, rh);
 		lv_obj_set_style_radius(c->prog, LV_RADIUS_CIRCLE, 0);
 		lv_obj_set_pos(c->prog, w - S(16) - bh, py);
 		lv_obj_set_ext_click_area(c->prog, S(6));
 		lv_obj_add_event_cb(c->prog, on_prog, LV_EVENT_CLICKED, c);
 		bh += S(14);	/* a wider gap: it is no preset */
 	}
-	c->btns = box(c->root, w - S(32) - bh, S(44));
+	c->btns = box(c->root, w - S(32) - bh, rh);
 	lv_obj_set_pos(c->btns, S(16), py);
 	lv_obj_set_flex_flow(c->btns, LV_FLEX_FLOW_ROW);
 	lv_obj_set_style_pad_column(c->btns, S(8), 0);
@@ -4507,6 +4558,9 @@ void dash_load(void)
 		std_columns = LV_CLAMP(1, atoi(buf), 4);
 	/* page names under the navigation icons, unless switched off */
 	bool icons_only = !file_value(UI_CONF, "nav_icons_only", buf, sizeof(buf)) && !strcmp(buf, "1");
+	/* no rounded corners and no margin: easier to hit at the screen's edge */
+	bool full = !file_value(UI_CONF, "nav_full", buf, sizeof(buf)) && !strcmp(buf, "1");
+	lv_obj_set_style_pad_left(nav, full ? 0 : S(8), 0);
 	/* too slow on a Toon 1 to look smooth, so off there unless chosen */
 	if (file_value(UI_CONF, "page_anim", buf, sizeof(buf)))
 		page_anim = !is_toon1();
@@ -4547,12 +4601,12 @@ void dash_load(void)
 			break;
 		}
 		b = lv_button_create(nav);
-		lv_obj_set_size(b, S(icons_only ? 64 : 96), BAR_H - S(8));
+		lv_obj_set_size(b, S(icons_only ? 64 : 96), full ? BAR_H : BAR_H - S(8));
 		lv_obj_set_style_bg_opa(b, LV_OPA_TRANSP, 0);
 		lv_obj_set_style_bg_color(b, lv_color_hex(C_ACCENT), LV_STATE_CHECKED);
 		lv_obj_set_style_bg_opa(b, 60, LV_STATE_CHECKED);
 		lv_obj_set_style_shadow_width(b, 0, 0);
-		lv_obj_set_style_radius(b, S(12), 0);
+		lv_obj_set_style_radius(b, full ? 0 : S(12), 0);
 		lv_obj_set_style_pad_all(b, 0, 0);
 		lv_obj_add_event_cb(b, on_nav, LV_EVENT_CLICKED, (void *)(intptr_t)nviews);
 		/* down to the screen edge: a tap on the name often comes in below
@@ -4562,12 +4616,12 @@ void dash_load(void)
 		if (icons_only) {
 			lv_obj_center(l);
 		} else {
-			lv_obj_align(l, LV_ALIGN_TOP_MID, 0, S(6));
+			lv_obj_align(l, LV_ALIGN_TOP_MID, 0, full ? S(10) : S(6));
 			l = text(b, f_small, C_MUTED, title ? title : "");
 			lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
 			lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
 			lv_obj_set_width(l, S(92));
-			lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, -S(4));
+			lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, full ? -S(8) : -S(4));
 		}
 		navbtn[nviews] = b;
 		subview[nviews] = nviews && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(v, "subview"));
