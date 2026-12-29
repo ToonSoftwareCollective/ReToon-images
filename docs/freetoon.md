@@ -33,6 +33,16 @@ below.
 | `/mnt/data/toon-os/config/update.conf` | `auto=off`: ReToon does not look for updates by itself |
 | `toon-sound`, `toon-wifi` | sound and WiFi |
 
+## 1.127
+
+- **Info: new settings in `thermostat.json`:** `onoff_min` (minutes, standard
+  2: the shortest time the on/off contact stays on), `only_switch` (true:
+  something else decides how long it heats) and `wizard` (the answers given in
+  the web interface). Keep them when you write this file. `retoon/boiler` shows
+  `onoff_min` and `only_switch`.
+- **Notice: heat can go on after the target is lowered**, with `onoff_min`
+  above 2: until that time is over.
+
 ## 1.126
 
 - **Info: starting early.** `preheat` in `retoon/boiler` can now be on up to

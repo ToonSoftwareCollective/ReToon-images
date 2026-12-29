@@ -94,6 +94,23 @@ on the Thermostat tab.
   changed) does not count, nor one that began with too little time left to be
   in time, nor one during which no heat could come (the
   boiler module or ESP not answering).
+- **Help me choose.** The Thermostat tab, Installation, has a button that asks
+  what heats the house, with radiators or floor heating, and (for a heat pump
+  on the contact) who decides how long it heats. It shows what would change
+  before saving, and only fills in settings of that page: a start point of
+  25 °C for floor heating and heat pumps, a maximum flow temperature for floor
+  heating, the box for district heating, and the two settings below. A
+  ReToon that has not learned a house yet offers it once.
+- **Long runs on the on/off contact** (`"onoff_min"`, minutes, standard 2). A
+  heat pump or an oil boiler should not heat for only a few minutes. Above 2
+  the thermostat saves up the minutes of heat the house needs until a run of
+  this length is due, and a pause lasts at least as long (at most 30 minutes).
+  As much heat as with the pulses, in fewer and longer runs; the room
+  temperature varies a little more, most with radiators in mild weather.
+- **Something else decides how long it heats** (`"only_switch"`). For home
+  automation behind the on/off contact or the external heat request: heat is
+  asked for below target − 0.2 °C and until target + 0.2 °C, without pulses
+  or an early start, and nothing is learned from it.
 - **On/off boilers.** Heat below target − 0.2 °C, none above target + 0.2 °C.
   The boiler counts as "full" while it is on, so learning and starting early
   work the same way. Also used for OpenTherm with "Choose the boiler's water
