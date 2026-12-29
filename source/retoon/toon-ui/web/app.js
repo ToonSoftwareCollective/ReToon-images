@@ -1260,6 +1260,7 @@ async function loadSettings() {
   $('#rootpw-state').textContent = s.root_pw_own ? 'You have set your own password.' : 'The password is still the standard one, "toon".';
   const web = $('#f-web');
   web.http.checked = s.web_http === 'on';
+  web.hide_login.checked = s.web_hide_login === '1';
   $('#web-fp').textContent = s.web_fingerprint ? T`Certificate fingerprint (SHA-256): ${s.web_fingerprint}` :
     'No certificate could be made, so https is off.';
   mq.host.value = s.mqtt_host; mq.port.value = s.mqtt_port; mq.username.value = s.mqtt_username;
@@ -2028,7 +2029,7 @@ $('#f-boot').onsubmit = async ev => {
 $('#f-web').onsubmit = async ev => {
   ev.preventDefault();
   try {
-    await api('settings/web', lines({ http: ev.target.http.checked ? 'on' : 'redirect' }));
+    await api('settings/web', lines({ http: ev.target.http.checked ? 'on' : 'redirect', hide_login: ev.target.hide_login.checked ? 1 : 0 }));
     say('Saved. The web interface restarts.', 'ok');
   } catch (e) { fail(e); }
 };

@@ -272,6 +272,7 @@ case "$REQUEST_METHOD $PATH_INFO" in
 "ip":"$(esc "$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')")",
 "ha_url":"$(esc "$(val $DIR/ha.conf url)")","ha_auth":"$auth","ha_state":"$(esc "$(val /run/toon/ui ha)")","ha_addr":"$(esc "$(val /run/toon/ui ha_addr)")",
 "ha_user":"$(esc "$(val $DIR/ha.conf user)")","ha_made":"$(esc "$(val $DIR/ha.conf made)")","ha_verify":"$(esc "$(val $DIR/ha.conf verify)")",
+"web_hide_login":"$(esc "$(val $DIR/web.conf hide_login)")",
 "web_http":"$(esc "$(val $DIR/web.conf http)")","web_fingerprint":"$(esc "$(val /run/toon/web fingerprint)")",
 "mqtt_host":"$(esc "$(val $DIR/mqtt.conf host)")","mqtt_port":"$(esc "$(val $DIR/mqtt.conf port)")",
 "mqtt_username":"$(esc "$(val $DIR/mqtt.conf username)")","mqtt_password_set":$pw,
@@ -371,9 +372,11 @@ JSON
 	[ -n "$new" ] || fail "Fill in a password"
 	case "$new" in *:*) fail "A colon cannot be used in the password" ;; esac
 	http=$(val $DIR/web.conf http)
+	hide_login=$(val $DIR/web.conf hide_login)
 	rw || fail "Cannot write the settings" "500 Internal Server Error"
 	echo "password=$new" > $DIR/web.conf
 	[ -n "$http" ] && echo "http=$http" >> $DIR/web.conf
+	[ -n "$hide_login" ] && echo "hide_login=$hide_login" >> $DIR/web.conf
 	chmod 600 $DIR/web.conf
 	ro
 	# lighttpd reads it at every login check
@@ -675,13 +678,21 @@ JSON
 	;;
 "POST /settings/web")
 	# plain http next to https, or only the redirect to https
-	http=$(body | tr -d '\r' | sed -n 's/^http=//p' | head -n 1)
+	req=$(body | tr -d '\r')
+	http=$(printf '%s\n' "$req" | sed -n 's/^http=//p' | head -n 1)
+	hide_login=$(printf '%s\n' "$req" | sed -n 's/^hide_login=//p' | head -n 1)
 	case "$http" in on|redirect) ;; *) fail "Bad request" ;; esac
+	# Older clients do not send the checkbox: keep its current value.
+	[ -n "$hide_login" ] || hide_login=$(val $DIR/web.conf hide_login)
+	hide_login=${hide_login:-0}
+	case "$hide_login" in 0|1) ;; *) fail "Bad request" ;; esac
 	pw=$(val $DIR/web.conf password)
-	rw || fail "Cannot write the settings" "500 Internal Server Error"
-	printf 'password=%s\nhttp=%s\n' "$pw" "$http" > $DIR/web.conf
-	chmod 600 $DIR/web.conf
-	ro
+	tmp=$(mktemp /tmp/toon-web.XXXXXX) || fail "Cannot write the settings" "500 Internal Server Error"
+	chmod 600 "$tmp"
+	printf 'password=%s\nhttp=%s\nhide_login=%s\n' "$pw" "$http" "$hide_login" > "$tmp"
+	put_conf $DIR/web.conf
+	# Remove an already open info screen too, so no old password or QR stays visible.
+	[ "$hide_login" = 1 ] && toon-bus send retoon/ui/set close >/dev/null 2>&1
 	(sleep 1; /etc/init.d/S51toon-web restart) >/dev/null 2>&1 &
 	ok
 	;;

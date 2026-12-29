@@ -11,6 +11,9 @@ try { LANG = localStorage.lang || 'nl'; } catch (e) { /* private window */ }
 document.documentElement.lang = LANG;
 
 const NL = {
+  'Web access': 'Webtoegang',
+  'Hide the password and login QR code on the info screen': 'Wachtwoord en inlog-QR-code op het infoscherm verbergen',
+  'The password is shown on the ReToon itself unless you hide it below.': 'Het wachtwoord staat op de ReToon zelf, tenzij je het hieronder verbergt.',
   'Backup': 'Back-up', 'Download a backup': 'Back-up downloaden', 'Restore a backup…': 'Back-up terugzetten…',
   'Every setting of this ReToon in one file: pages, WiFi, Home Assistant, MQTT, the thermostat and the installed apps. Keep it safe: the passwords are in it. Not in it are the graphs, and programs that an app brought (install that app again).':
     'Alle instellingen van deze ReToon in één bestand: pagina\'s, WiFi, Home Assistant, MQTT, de thermostaat en de geïnstalleerde apps. Bewaar het veilig: de wachtwoorden staan erin. Niet erin staan de grafieken, en programma\'s die een app meebracht (installeer die app opnieuw).',

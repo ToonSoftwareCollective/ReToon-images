@@ -654,7 +654,7 @@
         <label>New password <input id="pw-web" name="password" type="password" autocomplete="new-password" required></label>
         <label>New password again <input name="password2" type="password" autocomplete="new-password" required></label>
         <button class="primary" type="submit">Change password</button>
-        <p class="hint" data-help-for="pw-web">The password is also shown on the ReToon itself (tap the Home Assistant icon).</p>
+        <p class="hint" data-help-for="pw-web">The password is shown on the ReToon itself unless you hide it below.</p>
       </form>
       <form id="f-rootpw" class="sub">
         <h3>Password for SSH (user root)</h3>
@@ -665,7 +665,8 @@
         below.</p>
       </form>
       <form id="f-web" class="sub">
-        <h3>Encryption</h3>
+        <h3>Web access</h3>
+          <label class="check"><input type="checkbox" name="hide_login">Hide the password and login QR code on the info screen</label>
         <label class="check"><input type="checkbox" name="http">Also allow plain http (not encrypted)</label>
         <button class="primary" type="submit">Save</button>
         <details><summary>About the certificate</summary>

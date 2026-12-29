@@ -534,6 +534,7 @@ static void settings(void)
 	js("ha_made", v(ha, "made"), 0);
 	js("ha_verify", v(ha, "verify"), 0);
 	js("web_http", v(DIR "/web.conf", "http"), 0);
+	js("web_hide_login", v(DIR "/web.conf", "hide_login"), 0);
 	js("web_fingerprint", v("/run/toon/web", "fingerprint"), 0);
 	js("mqtt_host", v(mq, "host"), 0);
 	js("mqtt_port", v(mq, "port"), 0);
