@@ -51,7 +51,7 @@
   entities are not on it yet.
 - Encryption (Noise) on the ESPHome API link.
 - Encrypted MQTT.
-- Camera, picture and media-control cards; conditions on cards; on/off
+- Camera, picture and media-control cards; on/off
   timelines in history graphs.
 - State texts in other languages than Dutch and English; emoji in names.
 - P1 smart-meter port.

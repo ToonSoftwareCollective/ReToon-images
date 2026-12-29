@@ -159,6 +159,9 @@ data:
 | `tag` | A new message with the same tag takes the place of the old one. `{"tag": "door", "dismiss": true}` takes it away, for example when someone opened the door elsewhere |
 | `wake` | `false`: a dimmed screen stays dimmed |
 | `camera` | `"camera.voordeur"`: a snapshot of that Home Assistant camera in the message, which is then always a popup. Fetched once, fresh, over the Toon's own connection to Home Assistant when the popup opens (scaled down by Home Assistant to the popup's size), and freed when it closes. A camera that Home Assistant has no snapshots of (some only stream, like newer Google Nest cameras) shows "No picture from this camera". From an app only a camera its manifest lists under `"cameras"` |
+| `camera_size` | `"full"`: the picture over the whole screen, with the text at the top and the buttons at the bottom on top of it. A tap anywhere closes it; with `buttons` only the cross does, so an answer is not lost by accident |
+| `every` | With `camera`: a new snapshot every so many seconds (2–3600) while the popup is open. Default 0: once |
+| `stream`, `fps` | With `camera`: `true` shows moving pictures (MJPEG) from Home Assistant while the popup is open, at most `fps` pictures a second (1–10, default 2). Use a small stream of the camera: `fps` limits the drawing, not what comes over the network. When the pictures stop, the last one stays with "Picture may be out of date" |
 
 Only a `sound`, without title and message, plays the sound and shows nothing.
 

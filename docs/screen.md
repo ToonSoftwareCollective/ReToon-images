@@ -17,6 +17,8 @@ was unusably slow. The native screen idles at a few percent.
   count as a swipe, and a swipe does not press the card it started on. (The
   WiFi picture above is from before the bar moved from the left side to the
   bottom.)
+  "Buttons over the full height of the navigation bar" (Screen, Page
+  behaviour) leaves out their margin and round corners.
   Under Screen, Other, "Show only icons in the navigation bar" leaves out
   the page names under the buttons.
 - **Pages opened from a card:** in the page editor, "Not in the navigation
@@ -122,6 +124,12 @@ if it is on (switch it off under Thermostat, Week program). This is a choice
 per card, also for the classic style. The presets still exist in Home
 Assistant and the web interface.
 
+Larger buttons: switch off "Show the name" in the card (`"show_name":
+false`). The icon, the name and "Room" go, and the presets, − and + become
+larger. `"show_program": false` hides the week program button. With a
+`tap_action` (`navigate`) a tap beside the ring opens a page, for example
+one with more about the heating.
+
 For a page with several thermostats the card has smaller styles (`style`
 in the card, "Style" in the editor):
 
@@ -190,6 +198,10 @@ a tile with `"tap_action": { "action": "navigate", "navigation_path":
 Assistant, only the last part of `navigation_path` counts
 (`/lovelace/details` works too), and a number there opens the page with
 that number, counted from 0. The home page is never a subview.
+`"hold_action"` does the same for a long press ("On a long press" in the
+web interface): a tap switches the lights, a long press opens a page with a
+slider for each lamp. It takes `navigate`, `perform-action`, `none` (then it is
+an ordinary tap), and `more-info`, the default: a group's members.
 
 A page with `"hide_bar": true` has the whole screen, 8 rows like the dimmed
 page, without the bar.
@@ -208,7 +220,7 @@ shown. The file is watched: saving it rebuilds the screen.
 | `gauge` | a half ring from `min` to `max` (0 and 100 when not set) with the value in it and `name` under it; `unit` instead of the entity's own; colours from `severity` (`green`, `yellow`, `red`: the value from which each starts) or `segments` (`from` and `color`). Without `needle` the ring fills up to the value in that value's colour (blue without colours); with `needle: true` the ring shows all colours and a needle points at the value |
 | `alarm-panel` | an `alarm_control_panel` as a tile with buttons: disarmed, the modes in `states` (`arm_home`, `arm_away`, `arm_night`, `arm_vacation`, `arm_custom_bypass`; default home and away, only those the alarm has); armed, arming, pending or triggered, one button to disarm. When the alarm asks for a code (its `code_format`), a keypad opens first (a keyboard for a text code); arming without one when Home Assistant says it needs none (`code_arm_required`). The code goes to Home Assistant with the action and is not kept; the keypad closes after 30 seconds without a touch |
 | `entities` | a list with name and state per line |
-| a group | a long press on a tile or a line whose entity is a group (a `group.*` helper, a light, switch or binary sensor group: its members are in the attribute `entity_id`) opens a window with its members, as Home Assistant's more-info window does: icon and state of each, a member that dropped out in orange, and a light, switch or fan among them switched with a tap. A plain tap opens it too when a tap would switch nothing (a `group.*` or a binary sensor group), and `tap_action` `more-info` ("Show a group's members" in the web interface) always does. `hold_action` `none` turns the long press off. The window closes with Close, after a minute without a touch, or when the screen dims |
+| a group | a long press on a tile or a line whose entity is a group (a `group.*` helper, a light, switch or binary sensor group: its members are in the attribute `entity_id`) opens a window with its members, as Home Assistant's more-info window does: icon and state of each, a member that dropped out in orange, and a light, switch or fan among them switched with a tap. A plain tap opens it too when a tap would switch nothing (a `group.*` or a binary sensor group), and `tap_action` `more-info` ("Show a group's members" in the web interface) always does. `hold_action` `none` turns the long press off, `navigate` opens a page instead. The window closes with Close, after a minute without a touch, or when the screen dims |
 | `history-graph` | a line per entity over `hours_to_show` (default 24); one graph per unit; `name` and `color` per entity. Numbers only, on/off timelines are not drawn |
 | `statistics-graph` | Home Assistant's long-term statistics: `days_to_show` (30), `period` (`5minute`, `hour`, `day`, `week`, `month`), the first of `stat_types`, `chart_type: bar`; `change` (energy meters) is drawn as bars |
 | `sensor` with `graph: line` | the value and a small line over `hours_to_show` (`detail: 2` for six points an hour); without `graph` it is a tile |
@@ -216,7 +228,8 @@ shown. The file is watched: saving it rebuilds the screen.
 | `energy-distribution` | today's totals from the energy settings, laid out as in Home Assistant: solar and gas on top, the grid and the house in the middle, a battery and water under them; from and to the grid, solar, the battery's in and out, gas, water, and what the house used (its ring in the colours of where that came from); new every five minutes; `title`. Home Assistant's low-carbon circle is not shown |
 | `energy-date-selection`, `energy-compare` | not shown: the energy cards show today |
 | `markdown` | shown as plain text |
-| `grid`, `vertical-stack`, `horizontal-stack`, `conditional` | layout only; conditions are ignored |
+| `grid`, `vertical-stack`, `horizontal-stack` | layout only |
+| `conditional`, and `visibility` on any card | the card shows only while its conditions hold: `state`, `state_not`, `numeric_state`, `and`, `or`, `not`. The place of a hidden card stays empty |
 | `custom:stack-in-card`, `custom:vertical-stack-in-card` | drawn as a `vertical-stack`, or a `horizontal-stack` with `mode: horizontal` (`horizontal: true` for the second); each card in it is shown as above, one the Toon cannot show gets the note in its place |
 | `custom:toon-clock` | time and date; `"style": "analog"` for a clock with hands: on black (`"background": "card"` for the card colour), colours `dial_color` (the edge, and what the others follow), `hands_color`, `marks_color` (hours) and `minute_marks_color` (a colour name or `#rrggbb`), `"seconds": true` for a seconds hand. `"background": "black"` makes the digital clock black too |
 | anything else | shown as a tile (if it has `entity`) or a list (if it has `entities`), otherwise a note that it is not shown |

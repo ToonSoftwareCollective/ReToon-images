@@ -33,6 +33,11 @@ below.
 | `/mnt/data/toon-os/config/update.conf` | `auto=off`: ReToon does not look for updates by itself |
 | `toon-sound`, `toon-wifi` | sound and WiFi |
 
+## 1.124
+
+Nothing that matters to FreeToon: changes to ReToon's own screen and its page
+editor.
+
 ## 1.123
 
 - **Action: `retoon/boiler` can say `heat=1` while the Toon's own room needs no
