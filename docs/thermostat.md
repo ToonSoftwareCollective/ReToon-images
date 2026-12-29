@@ -35,7 +35,7 @@ on the Thermostat tab.
   early or stopping for after-heat). *factor* is measured over stretches of
   at least 8 minutes of heat at a steady water temperature (the maximum for
   the flow rule; a long stretch leaves out its first 10 minutes; start value
-  0.001 until three exist), *loss* over hours of rest from 90 minutes after
+  0.001 until three exist; with the water the boiler reports, or the water asked for while that is still on its way up to it), *loss* over hours of rest from 90 minutes after
   the last heat, and only when the room cools (sun does not count).
 - **Heat loss by the outside temperature.** A house loses heat in proportion
   to the difference with outside: `loss = −k × (T − outside)`. When an

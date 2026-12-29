@@ -33,6 +33,19 @@ below.
 | `/mnt/data/toon-os/config/update.conf` | `auto=off`: ReToon does not look for updates by itself |
 | `toon-sound`, `toon-wifi` | sound and WiFi |
 
+## 1.125
+
+- **Notice: the local broker could be down after a restart** when it is open to
+  the network (since 1.121), and with it the thermostat and FreeToon's link to
+  it. That is solved.
+- **Info: the thermostat learns the heating rate better** with OpenTherm, when
+  the water warms up slowly. `heat_rate` in `retoon/boiler` can get lower in
+  the first week.
+- **Info: `/mnt/data`:** the thermostat and the web interface no longer make it
+  writable, and read-only again, when nothing changed. When FreeToon keeps it
+  writable that is fine: ReToon tries to make it read-only again every 10
+  minutes and says nothing about it.
+
 ## 1.124
 
 Nothing that matters to FreeToon: changes to ReToon's own screen and its page
