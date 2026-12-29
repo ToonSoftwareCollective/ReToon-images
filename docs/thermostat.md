@@ -32,7 +32,8 @@ on the Thermostat tab.
   switch the boiler every few minutes; there is no band around the room
   temperature. *offset* (−1.5 .. +0.5) follows, every four hours, how far
   the room stayed from the target in steady running (not while starting
-  early or stopping for after-heat). *factor* is measured over stretches of
+  early or stopping for after-heat), with targets from 18 °C up; it is used
+  at every target. *factor* is measured over stretches of
   at least 8 minutes of heat at a steady water temperature (the maximum for
   the flow rule; a long stretch leaves out its first 10 minutes; start value
   0.001 until three exist; with the water the boiler reports, or the water asked for while that is still on its way up to it), *loss* over hours of rest from 90 minutes after
@@ -83,13 +84,15 @@ on the Thermostat tab.
 - **Starting early.** Before a step to a warmer preset:
   `minutes = (next − room − minutes_left × loss) / ((max − room) × factor) + 15`.
   The target is raised when that reaches the minutes left, at most the number
-  of minutes set (standard 180). Once started it holds until the step. After each start
+  of minutes set (standard 360; 180 until 1.125). It does so too when a temperature was
+  chosen by hand before; a choice by hand during the early start ends it. Once started it holds until the step. After each start
   the thermostat checks when the room got to the step's temperature: early
   or late, half of that (in minutes) is added to a learned correction
   (−60 .. +120 minutes) that the next start uses. It counts as early only
   when the room is still warm at the step; there before but cooled off again
   counts as late. A start that ends without its step (the program or target
-  changed) does not count, nor one during which no heat could come (the
+  changed) does not count, nor one that began with too little time left to be
+  in time, nor one during which no heat could come (the
   boiler module or ESP not answering).
 - **On/off boilers.** Heat below target − 0.2 °C, none above target + 0.2 °C.
   The boiler counts as "full" while it is on, so learning and starting early

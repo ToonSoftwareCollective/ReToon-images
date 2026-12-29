@@ -33,6 +33,12 @@ below.
 | `/mnt/data/toon-os/config/update.conf` | `auto=off`: ReToon does not look for updates by itself |
 | `toon-sound`, `toon-wifi` | sound and WiFi |
 
+## 1.126
+
+- **Info: starting early.** `preheat` in `retoon/boiler` can now be on up to
+  6 hours before a step (it was 3), and also while `hold` is a choice by hand
+  until the next step. `eff_target` is then the temperature of that step.
+
 ## 1.125
 
 - **Notice: the local broker could be down after a restart** when it is open to
