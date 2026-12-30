@@ -26,7 +26,7 @@ QUIET=600	# seconds of running after which a daemon counts as well again
 MAX=600		# the longest pause before the next try
 # process name = init script; the radio before otbr-agent, which needs it
 LIST="toon-sensord=S44toon-sensord toon-m4d=S45toon-m4 toon-boilerd=S46toon-boilerd
-toon-ui=S50toon-ui gp711-rcpd=S60gp711-rcpd toon-zwaved=S61toon-zwaved
+toon-ui=S50toon-ui toon-buttond=S47toon-buttond gp711-rcpd=S60gp711-rcpd toon-zwaved=S61toon-zwaved
 otbr-agent=S62toon-thread toon-mqttd=S70toon-mqttd toon-esphomed=S71toon-esphomed"
 
 now() { read -r up _ < /proc/uptime; now=${up%%.*}; }
