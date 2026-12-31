@@ -2,7 +2,7 @@
 # Post-image script: build the small initrd (images/toon2-initrd.cpio.gz) from
 # the target tree. It holds only what is needed before the root image on p4 is
 # mounted: busybox, the processor firmware the built-in drivers load at boot
-# (the WiFi chip's own firmware is on p4, see initrd/init), and a WiFi + SSH
+# (original radio files are on p4, optional profiles are included), and a WiFi + SSH
 # rescue environment. No credentials: the WiFi configuration lives
 # on p4 (toon-os/config/wpa_supplicant.conf).
 set -e

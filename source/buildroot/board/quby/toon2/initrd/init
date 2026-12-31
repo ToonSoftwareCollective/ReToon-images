@@ -36,8 +36,9 @@ CONFIG=/mnt/data/toon-os/config
 FIRMWARE=/mnt/data/toon-os/firmware
 BT_DONE=/tmp/bt-patch-read	# Bluetooth no longer needs p4 (see the end)
 
-# The firmware of the WiFi and Bluetooth chip is in no image: it sits on p4,
-# copied there by the installer from the Toon's original software. The WiFi
+# The original WiFi and Bluetooth files sit on p4, copied there by the
+# installer. An optional image package supplies a selectable WiFi profile.
+# The WiFi
 # driver asked for it before p4 was there and gave up, so tell the kernel
 # where to look and let the driver try again. The path stays right after the
 # switch to the root image, where p4 is at /mnt/data too.

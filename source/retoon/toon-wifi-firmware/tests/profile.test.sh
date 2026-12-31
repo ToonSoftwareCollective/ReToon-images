@@ -35,10 +35,10 @@ test "$(tool path)" = "$F/profiles/infineon125"
 test "$(cat "$C")" = infineon125
 test "$(cat "$F/profiles/infineon125/brcm/brcmfmac43430-sdio.txt")" = 'board calibration'
 sha256sum -c "$T/factory.sha" >/dev/null
-inode=$(stat -c %i "$C")
+inode=$(ls -i "$C" | awk '{print $1}')
 mounts=$(wc -l < "$T/mount.log")
 tool select infineon125 >/dev/null
-test "$(stat -c %i "$C")" = "$inode"
+test "$(ls -i "$C" | awk '{print $1}')" = "$inode"
 test "$(wc -l < "$T/mount.log")" = "$mounts"
 printf 'corrupt\n' >> "$B/brcmfmac43430-sdio.bin"
 test "$(tool path 2>/dev/null)" = "$F"
