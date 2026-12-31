@@ -1,0 +1,92 @@
+#!/bin/sh
+# Select at boot; never overwrite the factory board data or radio files.
+set -eu
+ROOT=${TOON_FW_ROOT:-}
+DATA=$ROOT/mnt/data
+FACTORY=$DATA/toon-os/firmware
+CONFIG=$DATA/toon-os/config/wifi-firmware
+BUNDLE=$ROOT/lib/firmware/retoon-wifi/infineon125
+PROFILE=$FACTORY/profiles/infineon125
+LOCK=$ROOT/run/toon/wifi-firmware.lock
+stage= mounted=0
+
+selected() { cat "$CONFIG" 2>/dev/null || echo original; }
+bundle_ok() { (cd "$BUNDLE" && sha256sum -c SHA256SUMS) >/dev/null 2>&1; }
+profile_ok() {
+	[ -r "$FACTORY/brcm/brcmfmac43430-sdio.txt" ] &&
+	[ "$(readlink "$PROFILE/brcm/brcmfmac43430-sdio.txt")" = "$FACTORY/brcm/brcmfmac43430-sdio.txt" ] &&
+	[ "$(readlink "$PROFILE/brcm/brcmfmac43430-sdio.bin")" = "$BUNDLE/brcmfmac43430-sdio.bin" ] &&
+	[ "$(readlink "$PROFILE/brcm/brcmfmac43430-sdio.clm_blob")" = "$BUNDLE/brcmfmac43430-sdio.clm_blob" ]
+}
+path() {
+	case "$(selected)" in
+	original) ;;
+	infineon125)
+		if bundle_ok && profile_ok; then echo "$PROFILE"; return; fi
+		echo 'toon-wifi-firmware: selected profile unavailable; using original firmware' >&2
+		;;
+	*) echo 'toon-wifi-firmware: unknown selection; using original firmware' >&2 ;;
+	esac
+	echo "$FACTORY"
+}
+cleanup() {
+	[ -z "$stage" ] || { case "$stage" in "$FACTORY"/profiles/.infineon125.*) rm -rf "$stage" ;; esac; }
+	if [ "$mounted" = 1 ]; then
+		sync
+		[ -d "$ROOT/run/toon/update.lock" ] || mount -o remount,ro "$DATA" || true
+	fi
+	rmdir "$LOCK" 2>/dev/null || true
+}
+case "${1:-status}" in
+path) path ;;
+status)
+	printf 'Configured: %s\n' "$(selected)"
+	printf 'Next boot: %s\n' "$(path)"
+	if [ -z "$ROOT" ]; then
+		printf 'Current path: '; cat /sys/module/firmware_class/parameters/path
+		dmesg | grep 'Firmware: BCM' | tail -n 1
+	fi
+	;;
+select)
+	case "${2:-}" in original|infineon125) choice=$2 ;; *) echo 'Choose original or infineon125' >&2; exit 2 ;; esac
+	[ "$(id -u)" = 0 ] || { echo 'Run as root' >&2; exit 1; }
+	grep -q 'quby,nxt-display' "$ROOT/proc/device-tree/compatible" || { echo 'This profile is for Toon 2' >&2; exit 1; }
+	[ ! -d "$ROOT/run/toon/update.lock" ] || { echo 'Firmware update is busy' >&2; exit 1; }
+	if [ "$choice" = infineon125 ]; then
+		bundle_ok || { echo 'Bundled firmware is missing or has an invalid checksum' >&2; exit 1; }
+		[ -r "$FACTORY/brcm/brcmfmac43430-sdio.txt" ] || { echo 'Original board data is missing' >&2; exit 1; }
+	fi
+	if [ "$(selected)" = "$choice" ] && { [ "$choice" = original ] || profile_ok; }; then
+		echo 'Selection unchanged; takes effect at boot'
+		exit 0
+	fi
+	mkdir -p "$ROOT/run/toon"
+	mkdir "$LOCK" || { echo 'A firmware selection is already busy' >&2; exit 1; }
+	trap cleanup EXIT
+	trap 'exit 1' HUP INT TERM
+	opts=$(awk -v p="$DATA" '$2 == p {print $4}' "$ROOT/proc/mounts")
+	case ",$opts," in *,ro,*) mount -o remount,rw "$DATA"; mounted=1 ;; esac
+	if [ "$choice" = infineon125 ] && ! profile_ok; then
+		[ ! -e "$PROFILE" ] || { echo 'Existing profile has unexpected links' >&2; exit 1; }
+		mkdir -p "$FACTORY/profiles"
+		stage=$(mktemp -d "$FACTORY/profiles/.infineon125.XXXXXX")
+		mkdir "$stage/brcm"
+		for f in "$FACTORY"/brcm/*; do
+			[ -f "$f" ] || continue
+			ln -s "$f" "$stage/brcm/${f##*/}"
+		done
+		ln -sf "$BUNDLE/brcmfmac43430-sdio.bin" "$stage/brcm/brcmfmac43430-sdio.bin"
+		ln -sf "$BUNDLE/brcmfmac43430-sdio.clm_blob" "$stage/brcm/brcmfmac43430-sdio.clm_blob"
+		mv "$stage" "$PROFILE"
+		stage=
+		profile_ok || exit 1
+	fi
+	[ -d "${CONFIG%/*}" ] || { echo 'Configuration directory is missing' >&2; exit 1; }
+	umask 077
+	printf '%s\n' "$choice" > "$CONFIG.new"
+	mv "$CONFIG.new" "$CONFIG"
+	logger -t toon-wifi-firmware "Selected $choice for the next boot"
+	echo 'Saved. Restart to use the selected profile.'
+	;;
+*) echo 'Usage: toon-wifi-firmware [status|path|select original|select infineon125]' >&2; exit 2 ;;
+esac

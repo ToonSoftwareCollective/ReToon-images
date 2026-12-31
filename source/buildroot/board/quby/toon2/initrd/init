@@ -64,7 +64,13 @@ wifi_sleep_clock() {
 radio_firmware() {
 	[ -d $FIRMWARE/brcm ] || { echo "toon initrd: no radio firmware on p4 ($FIRMWARE/brcm)"; : > $BT_DONE; return; }
 	wifi_sleep_clock
-	echo -n $FIRMWARE > /sys/module/firmware_class/parameters/path
+	# Optional profile keeps the board NVRAM and Bluetooth files on p4.
+	# Its absolute links work both here and after switch_root.
+	path=$FIRMWARE
+	if [ -x /usr/bin/toon-wifi-firmware ]; then
+		path=$(/usr/bin/toon-wifi-firmware path) || path=$FIRMWARE
+	fi
+	echo -n "$path" > /sys/module/firmware_class/parameters/path
 	# Bluetooth: the driver asks for its patch file while it starts. When
 	# that was before the path above was set, it went on without the patch
 	# ("Patch file not found"): start it again. When it found the patch

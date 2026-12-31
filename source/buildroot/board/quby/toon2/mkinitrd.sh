@@ -26,6 +26,9 @@ usr/share/udhcpc/default.script
 etc/passwd etc/shadow etc/group etc/hosts etc/hostname etc/profile etc/shells
 etc/nsswitch.conf etc/resolv.conf etc/inittab etc/fstab
 "
+# Optional firmware selector. Its firmware and licence live in lib/firmware,
+# copied below along with the SDMA firmware.
+[ ! -x usr/bin/toon-wifi-firmware ] || FILES="$FILES usr/bin/toon-wifi-firmware"
 for f in $FILES; do
 	[ -e "$f" ] || [ -L "$f" ] || { echo "mkinitrd: missing $f" >&2; exit 1; }
 	mkdir -p "$WORK/$(dirname "$f")"
