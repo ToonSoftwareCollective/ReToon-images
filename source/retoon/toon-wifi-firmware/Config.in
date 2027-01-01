@@ -1,0 +1,6 @@
+config BR2_PACKAGE_TOON_WIFI_FIRMWARE
+	bool "toon-wifi-firmware"
+	help
+	  Optional Infineon BCM43430 firmware profile for Toon 2. The
+	  original firmware remains the default. Device calibration and
+	  Bluetooth firmware are always taken from the original files.

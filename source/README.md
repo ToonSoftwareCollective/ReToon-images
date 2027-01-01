@@ -59,8 +59,11 @@ sha256sum board/quby/toon2/rootfs-overlay/lib/firmware/imx/sdma/sdma-imx6q.bin
 # must be 8295b3a4e1aa7b41cabca166da2357848fd172203893e94ecb84fe42143f495e
 ```
 
-The WiFi and Bluetooth firmware are not in the image: ReToon uses the files
-that are already on the Toon.
+ReToon uses the WiFi and Bluetooth files already on the Toon by default.
+The Toon 2 configuration also builds an optional, pinned Infineon WiFi
+profile. Its binary, matching CLM data and licence are downloaded by
+Buildroot. It keeps the device's original NVRAM and Bluetooth files; see
+`retoon/toon-wifi-firmware/README.md` for selection and rollback.
 
 The Toon 1 needs no extra files.
 

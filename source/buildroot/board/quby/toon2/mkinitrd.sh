@@ -2,7 +2,7 @@
 # Post-image script: build the small initrd (images/toon2-initrd.cpio.gz) from
 # the target tree. It holds only what is needed before the root image on p4 is
 # mounted: busybox, the processor firmware the built-in drivers load at boot
-# (the WiFi chip's own firmware is on p4, see initrd/init), and a WiFi + SSH
+# (original radio files are on p4, optional profiles are included), and a WiFi + SSH
 # rescue environment. No credentials: the WiFi configuration lives
 # on p4 (toon-os/config/wpa_supplicant.conf).
 set -e
@@ -26,6 +26,9 @@ usr/share/udhcpc/default.script
 etc/passwd etc/shadow etc/group etc/hosts etc/hostname etc/profile etc/shells
 etc/nsswitch.conf etc/resolv.conf etc/inittab etc/fstab
 "
+# Optional firmware selector. Its firmware and licence live in lib/firmware,
+# copied below along with the SDMA firmware.
+[ ! -x usr/bin/toon-wifi-firmware ] || FILES="$FILES usr/bin/toon-wifi-firmware"
 for f in $FILES; do
 	[ -e "$f" ] || [ -L "$f" ] || { echo "mkinitrd: missing $f" >&2; exit 1; }
 	mkdir -p "$WORK/$(dirname "$f")"
