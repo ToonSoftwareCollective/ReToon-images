@@ -8,18 +8,21 @@ TOON_HUB_DEPENDENCIES = mosquitto toon-bus
 TOON_HUB_LICENSE = GPL-2.0+
 
 define TOON_HUB_BUILD_CMDS
+	$(TARGET_CC) $(TARGET_CFLAGS) -Wall -Wextra -o $(@D)/toon-buttond $(@D)/toon-buttond.c $(TARGET_LDFLAGS)
 	$(TARGET_CC) $(TARGET_CFLAGS) -Wall -o $(@D)/toon-sensord $(@D)/toon-sensord.c $(TARGET_LDFLAGS) -lm \
 		-ltoonbus -lmosquitto -lpthread
 	$(TARGET_CC) $(TARGET_CFLAGS) -Wall -o $(@D)/toon-mqttd $(@D)/toon-mqttd.c $(TARGET_LDFLAGS) -ltoonbus -lmosquitto -lpthread
 endef
 
 define TOON_HUB_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0755 $(@D)/toon-buttond $(TARGET_DIR)/usr/bin/toon-buttond
 	$(INSTALL) -D -m 0755 $(@D)/toon-sensord $(TARGET_DIR)/usr/bin/toon-sensord
 	$(INSTALL) -D -m 0755 $(@D)/toon-mqttd $(TARGET_DIR)/usr/bin/toon-mqttd
 	$(INSTALL) -D -m 0755 $(TOON_HUB_PKGDIR)/toon-watchd $(TARGET_DIR)/usr/bin/toon-watchd
 endef
 
 define TOON_HUB_INSTALL_INIT_SYSV
+	$(INSTALL) -D -m 0755 $(TOON_HUB_PKGDIR)/S47toon-buttond $(TARGET_DIR)/etc/init.d/S47toon-buttond
 	$(INSTALL) -D -m 0755 $(TOON_HUB_PKGDIR)/S41toon-broker $(TARGET_DIR)/etc/init.d/S41toon-broker
 	$(INSTALL) -D -m 0755 $(TOON_HUB_PKGDIR)/udhcpc-toon-broker \
 		$(TARGET_DIR)/usr/share/udhcpc/default.script.d/toon-broker

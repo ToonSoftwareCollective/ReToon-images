@@ -9,6 +9,7 @@
 /dts-v1/;
 
 #include "imx6sx.dtsi"
+#include <dt-bindings/input/input.h>
 
 / {
 	model = "Quby Toon 2 NxT Display";
@@ -45,6 +46,22 @@
 		regulator-name = "vref-3v3";
 		regulator-min-microvolt = <3300000>;
 		regulator-max-microvolt = <3300000>;
+	};
+
+	/* The vendor reset-button handler reads GPIO1_IO13, active low.
+	 * SNVS powerkey exists in the vendor DT but is not this button.
+	 */
+	reset_button: gpio-keys {
+		compatible = "gpio-keys";
+		label = "Toon 2 reset button";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pinctrl_reset_button>;
+		button {
+			label = "Reset";
+			linux,code = <KEY_POWER>;
+			gpios = <&gpio1 13 GPIO_ACTIVE_LOW>;
+			debounce-interval = <30>;
+		};
 	};
 };
 
@@ -275,6 +292,12 @@
 
 &iomuxc {
 	imx6sx-toon2 {
+		pinctrl_reset_button: resetbuttongrp {
+			fsl,pins = <
+				MX6SX_PAD_GPIO1_IO13__GPIO1_IO_13	0x1b0b1
+			>;
+		};
+
 		pinctrl_voc: vocgrp {
 			fsl,pins = <
 				MX6SX_PAD_RGMII2_TD3__PWM5_OUT		0x110f1

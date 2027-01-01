@@ -1,0 +1,17 @@
+#!/bin/sh
+# Toon 2 only: physical reset button, hold three seconds to reboot.
+PIDFILE=/var/run/toon-buttond.pid
+case "$1" in
+  start)
+	grep -q 'quby,nxt-display' /proc/device-tree/compatible 2>/dev/null || exit 0
+	start-stop-daemon -S -q -b -m -p "$PIDFILE" -x /usr/bin/toon-buttond
+	;;
+  stop)
+	start-stop-daemon -K -q -p "$PIDFILE"
+	rm -f "$PIDFILE"
+	;;
+  restart)
+	"$0" stop; "$0" start
+	;;
+esac
+exit 0
