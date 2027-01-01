@@ -65,6 +65,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,6 +112,11 @@ struct entity {
 #define ONOFF	"\"payload_on\":\"1\",\"payload_off\":\"0\""
 
 static struct entity entities[] = {
+	{ "data_free", "sensor", "Data free space", DIAG
+	  "\"device_class\":\"data_size\",\"unit_of_measurement\":\"MiB\","
+	  "\"state_class\":\"measurement\",\"icon\":\"mdi:harddisk\"" },
+	{ "data_used", "sensor", "Data used", DIAG
+	  "\"unit_of_measurement\":\"%\",\"state_class\":\"measurement\",\"icon\":\"mdi:harddisk\"" },
 	{ "temperature", "sensor", "Temperature", TEMP },	/* the thermostat's */
 	{ "internal_temperature", "sensor", "Internal temperature", TEMP },
 	{ "outside_temperature", "sensor", "Outside temperature", TEMP },
@@ -522,6 +528,24 @@ static void set_brightness(int percent)
 	fclose(f);
 }
 
+/* Available data storage, without touching persistent files. */
+static void storage_value(const char *key, char *out, size_t len)
+{
+	struct statvfs fs;
+
+	snprintf(out, len, NONE);
+
+	/* Available space excludes reserved blocks; usage counts allocated blocks.
+	   Read only: no files, remounts or shell commands for these diagnostics. */
+	if (!statvfs("/mnt/data", &fs) && fs.f_blocks && fs.f_frsize &&
+	    fs.f_bfree <= fs.f_blocks && fs.f_bavail <= fs.f_bfree) {
+		if (!strcmp(key, "data_free"))
+			snprintf(out, len, "%.2f", (double)fs.f_bavail * fs.f_frsize / 1048576.0);
+		else
+			snprintf(out, len, "%.1f", 100.0 * (fs.f_blocks - fs.f_bfree) / fs.f_blocks);
+	}
+}
+
 /* Current value of an entity as the text that goes on its topic. */
 static void entity_value(const char *key, char *out, size_t len)
 {
@@ -529,8 +553,12 @@ static void entity_value(const char *key, char *out, size_t len)
 	int v, ot;
 
 	snprintf(out, len, NONE);
-	ot = !file_value(BOILER_FILE, "mode", buf, sizeof(buf)) && !strcmp(buf, "opentherm");
 
+	if (!strcmp(key, "data_free") || !strcmp(key, "data_used")) {
+		storage_value(key, out, len);
+		return;
+	}
+	ot = !file_value(BOILER_FILE, "mode", buf, sizeof(buf)) && !strcmp(buf, "opentherm");
 	if (!strcmp(key, "update")) {
 		char have[24] = "", latest[24] = "", busy[4] = "";
 

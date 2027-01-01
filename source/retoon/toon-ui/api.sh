@@ -849,11 +849,14 @@ JSON
 	ok
 	;;
 "GET /status")
+	storage=$(df -Pk /mnt/data 2>/dev/null | awk 'NR == 2 && $2 > 0 && $3 >= 0 && $3 <= $2 && $4 >= 0 && $4 <= $2 { printf "%.2f,%.1f", $4 / 1024, 100 * $3 / $2 }')
+	data_free=null; data_used=null
+	if [ -n "$storage" ]; then data_free=${storage%,*}; data_used=${storage#*,}; fi
 	reply "200 OK" "application/json"
 	ip=$(ifconfig wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]*\).*/\1/p')
 	sig=$(iw dev wlan0 link 2>/dev/null | sed -n 's/^\tsignal: \(-*[0-9]*\) dBm.*/\1/p')
 	cat <<JSON
-{"hostname":"$(esc "$(hostname)")","ip":"$(esc "$ip")","wifi_signal":"$(esc "$sig")",
+{"data_free_mib":$data_free,"data_used_pct":$data_used,"hostname":"$(esc "$(hostname)")","ip":"$(esc "$ip")","wifi_signal":"$(esc "$sig")",
 "uptime":$(cut -d. -f1 /proc/uptime),
 "ha":"$(esc "$(val /run/toon/ui ha)")","view":"$(esc "$(val /run/toon/ui view)")",
 "boiler_link":"$(esc "$(val /run/toon/boiler link)")","boiler_mode":"$(esc "$(val /run/toon/boiler mode)")",

@@ -11,6 +11,8 @@ try { LANG = localStorage.lang || 'nl'; } catch (e) { /* private window */ }
 document.documentElement.lang = LANG;
 
 const NL = {
+  'Data storage (/mnt/data)': 'Gegevensopslag (/mnt/data)',
+  '{0} MiB free, {1}% used': '{0} MiB vrij, {1}% gebruikt',
   'Backup': 'Back-up', 'Download a backup': 'Back-up downloaden', 'Restore a backup…': 'Back-up terugzetten…',
   'Every setting of this ReToon in one file: pages, WiFi, Home Assistant, MQTT, the thermostat and the installed apps. Keep it safe: the passwords are in it. Not in it are the graphs, and programs that an app brought (install that app again).':
     'Alle instellingen van deze ReToon in één bestand: pagina\'s, WiFi, Home Assistant, MQTT, de thermostaat en de geïnstalleerde apps. Bewaar het veilig: de wachtwoorden staan erin. Niet erin staan de grafieken, en programma\'s die een app meebracht (installeer die app opnieuw).',

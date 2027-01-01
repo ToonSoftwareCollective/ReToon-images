@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -296,6 +297,19 @@ static const char *wifi_signal(void)
 	return out;
 }
 
+static void storage_status(void)
+{
+	struct statvfs fs;
+
+	if (!statvfs("/mnt/data", &fs) && fs.f_blocks && fs.f_frsize &&
+	    fs.f_bfree <= fs.f_blocks && fs.f_bavail <= fs.f_bfree)
+		printf(",\"data_free_mib\":%.2f,\"data_used_pct\":%.1f",
+		       (double)fs.f_bavail * fs.f_frsize / 1048576.0,
+		       100.0 * (fs.f_blocks - fs.f_bfree) / fs.f_blocks);
+	else
+		printf(",\"data_free_mib\":null,\"data_used_pct\":null");
+}
+
 static void status(void)
 {
 	char *rel = slurp("/etc/retoon-version"), *os = slurp("/etc/os-release");
@@ -319,6 +333,7 @@ static void status(void)
 	js("ip", wlan_ip(), 0);
 	js("wifi_signal", wifi_signal(), 0);
 	printf(",\"uptime\":%s", up);
+	storage_status();
 	js("ha", v("/run/toon/ui", "ha"), 0);
 	js("view", v("/run/toon/ui", "view"), 0);
 	js("boiler_link", v("/run/toon/boiler", "link"), 0);
