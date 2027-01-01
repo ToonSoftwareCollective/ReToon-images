@@ -26,7 +26,7 @@ The ReToon's own programs share their state and take their commands on it
 | Topic | What |
 |---|---|
 | `retoon/climate` | room temperature, humidity, light (`toon-sensord`) |
-| `retoon/voc` | the air-quality sensor: index, word, trend (Toon 2) |
+| `retoon/voc` | the air-quality sensor: index, word, trend (Toon 2). `state` is `warmup`, `ok`, or `no_reading` when the sensor has not reacted to anything for 3 days (no index and no word then) |
 | `retoon/boiler` | thermostat and boiler: mode, target, room, preset, heat request, the OpenTherm values (`toon-boilerd`) |
 | `retoon/opentherm` | the boiler's other OpenTherm values, `<value>\|<unit>\|<device class>\|<state class>\|<name>` |
 | `retoon/motion`, `retoon/m4` | the proximity sensor and co-processor (Toon 2) |

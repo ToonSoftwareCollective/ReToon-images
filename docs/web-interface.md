@@ -46,7 +46,8 @@ A Save button lights up only when its card has changes.
 - Left: the pages, with their name and icon. A Toon shows up to 32 pages.
 - Middle: the cards of the selected page, in its grid as on the screen.
   Click a card to change it, or an empty cell to add a card there.
-- Right: the Toon's real screen. Clicking in it taps on the Toon.
+- Right: the Toon's real screen. Clicking in it taps on the Toon. **Save screenshot** keeps the
+  picture as a PNG file, **Enlarge** opens a large version with the same button.
 
 ### Sizes and places
 

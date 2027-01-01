@@ -33,6 +33,14 @@ below.
 | `/mnt/data/toon-os/config/update.conf` | `auto=off`: ReToon does not look for updates by itself |
 | `toon-sound`, `toon-wifi` | sound and WiFi |
 
+## 1.128
+
+- **Action: `retoon/voc` has a new `state`, `no_reading`:** the gas sensor has
+  not reacted to anything for three days. `index` and the quality word are
+  left out of the message then, so do not count on them being there; `raw` is
+  still sent. Showing "No reading" is enough. The normal message comes back
+  when the sensor reacts again.
+
 ## 1.127
 
 - **Info: new settings in `thermostat.json`:** `onoff_min` (minutes, standard
