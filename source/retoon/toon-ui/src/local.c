@@ -83,6 +83,8 @@ static const char *air_text(const char *state, char *out, size_t len)
 			snprintf(out, len, "%s", tr("Measuring…"));
 		return out;
 	}
+	if (!strcmp(state, "no_reading"))	/* the sensor does not react any more */
+		return tr("No reading");
 	if (file_value(VOC, "quality", q, sizeof(q)) || !(w = air_word(q)))
 		return "unknown";
 	if (!file_value(VOC, "quality_trend", v, sizeof(v)) && atoi(v))

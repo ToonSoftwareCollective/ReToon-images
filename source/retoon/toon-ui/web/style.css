@@ -55,6 +55,10 @@ label.check { display:flex; align-items:center; gap:8px; color:var(--text); } la
 .cardrow .t { flex:1; min-width:0; } .cardrow .t b { font-weight:500; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cardrow .t small { color:var(--muted); display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cardrow.unsupported .t b { color:var(--muted); font-style:italic; }
+/* as large as the window allows, with room for the buttons below it */
+#screen-dialog { width:fit-content; max-width:98vw; max-height:98vh; padding:12px; }
+#screen-dialog .row { margin:12px 0 0; }
+#screen-large { width:min(calc(98vw - 24px), calc((98vh - 90px) * var(--ratio, 1.7067))); height:auto; border-radius:10px; background:#000; cursor:pointer; display:block; }
 #screen { width:100%; height:auto; border-radius:10px; background:#000; cursor:pointer; display:block; }
 /* cards in a grid; .masonry boxes are packed into columns by app.js (no
    holes under short cards, and nothing moves when one card grows) */

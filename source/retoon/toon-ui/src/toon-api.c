@@ -329,6 +329,7 @@ static void status(void)
 	js("mqtt", v("/run/toon/ui", "mqtt"), 0);
 	js("m4", v("/run/toon/m4", "text"), 0);
 	js("air", !strcmp(v("/run/toon/voc", "state"), "warmup") ? "measuring" :
+		  !strcmp(v("/run/toon/voc", "state"), "no_reading") ? "none" :
 		  v("/run/toon/voc", "quality"), 0);
 	js("air_last", v("/run/toon/voc", "quality_last"), 0);
 	js("air_trend", v("/run/toon/voc", "quality_trend"), 0);

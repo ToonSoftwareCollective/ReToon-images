@@ -1117,10 +1117,12 @@ async function refreshScreen() {
       }
     }
     ctx.putImageData(img, 0, 0);
+    $('#screen-save').disabled = $('#screen-save-small').disabled = false;
+    if ($('#screen-dialog').open) drawLarge();
   } catch (e) { /* next time */ }
   screenBusy = false;
 }
-$('#screen').onclick = ev => {
+$('#screen').onclick = $('#screen-large').onclick = ev => {
   const r = ev.target.getBoundingClientRect();
   const cv = ev.target;
   const x = Math.round((ev.clientX - r.left) * cv.width / r.width), y = Math.round((ev.clientY - r.top) * cv.height / r.height);
@@ -1128,6 +1130,27 @@ $('#screen').onclick = ev => {
 };
 $('#refresh').onclick = refreshScreen;
 setInterval(refreshScreen, 6000);
+
+// the same picture in a window as large as the browser allows
+function drawLarge() {
+  const from = $('#screen'), to = $('#screen-large');
+  if (to.width !== from.width || to.height !== from.height) { to.width = from.width; to.height = from.height; }
+  to.style.setProperty('--ratio', from.width / from.height);
+  to.getContext('2d').drawImage(from, 0, 0);
+}
+$('#screen-enlarge').onclick = () => { $('#screen-dialog').showModal(); drawLarge(); refreshScreen(); };
+$('#screen-close').onclick = () => $('#screen-dialog').close();
+// saves the picture that is shown, in the Toon's own resolution
+$('#screen-save').onclick = $('#screen-save-small').onclick = () => {
+  const d = new Date(), two = n => String(n).padStart(2, '0');
+  const name = `retoon-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}.png`;
+  $('#screen').toBlob(blob => {
+    if (!blob) return fail(new Error('Could not make the picture'));
+    const a = el('a', { href: URL.createObjectURL(blob), download: name });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }, 'image/png');
+};
 
 /* ---- import ----------------------------------------------------------------- */
 
@@ -2749,6 +2772,7 @@ function connections(s, st) {
 function airText(st) {
   const word = q => ({ good: T('Good'), fair: T('Fair'), moderate: T('Moderate'), poor: T('Poor') })[q];
   if (st.air === 'measuring') return word(st.air_last) ? T`${word(st.air_last)} · measuring…` : T('Measuring…');
+  if (st.air === 'none') return T('No reading');
   const w = word(st.air) || st.air;
   if (+st.air_trend) return T(+st.air_trend > 0 ? 'Getting worse' : 'Getting better');
   return +st.air_learning ? T`${w} · learning` : w;

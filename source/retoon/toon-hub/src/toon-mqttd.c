@@ -572,15 +572,17 @@ static void entity_value(const char *key, char *out, size_t len)
 		if (!file_value(VOC_FILE, "state", buf, sizeof(buf)) && !strcmp(buf, "warmup") &&
 		    file_value(VOC_FILE, "quality_last", buf, sizeof(buf)))
 			snprintf(out, len, "%s", strcmp(lang, "en") ? "Aan het meten…" : "Measuring…");
+		else if (!file_value(VOC_FILE, "state", buf, sizeof(buf)) && !strcmp(buf, "no_reading"))
+			snprintf(out, len, "%s", strcmp(lang, "en") ? "Geen meting" : "No reading");
 		else if (!file_value(VOC_FILE, "quality", buf, sizeof(buf)) ||
 			 !file_value(VOC_FILE, "quality_last", buf, sizeof(buf)))
 			for (int i = 0; i < 4; i++)
 				if (!strcmp(buf, w[i][0]))
 					snprintf(out, len, "%s", w[i][strcmp(lang, "en") ? 2 : 1]);
 	} else if (!strcmp(key, "voc_index")) {
-		/* no number while the sensor is still heating up */
+		/* no number while the sensor is still heating up, or does not react */
 		if (!file_value(VOC_FILE, "state", buf, sizeof(buf)) &&
-		    strcmp(buf, "warmup") &&
+		    !strcmp(buf, "ok") &&
 		    !file_value(VOC_FILE, "index", buf, sizeof(buf)))
 			snprintf(out, len, "%s", buf);
 	} else if (!strcmp(key, "boiler_water")) {

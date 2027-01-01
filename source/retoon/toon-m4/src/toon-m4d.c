@@ -218,6 +218,26 @@ static int base_get(time_t wall, double *b)
 #define AQ_SAVE_S	(12 * 3600)
 #define AQ_FILE		"/mnt/data/toon-os/config/air-quality"
 
+/* A worn or broken sensor stays near the top of the ADC, whatever is in the
+   air, and would be "good" for ever. Without one minute below AQ_TOP in
+   AQ_TOP_MIN minutes of measuring there is no word (state=no_reading). A
+   working sensor in clean air comes near 3800 and dips every day. */
+#ifndef AQ_TOP
+#define AQ_TOP		3900		/* raw: about 4 MOhm */
+#endif
+#ifndef AQ_TOP_MIN
+#define AQ_TOP_MIN	(3 * 24 * 60)
+#endif
+static int aq_top;			/* minutes in a row at the top */
+
+static void aq_top_minute(double raw)
+{
+	if (raw < AQ_TOP)
+		aq_top = 0;		/* it does react: a reading again at once */
+	else if (aq_top < AQ_TOP_MIN)
+		aq_top++;
+}
+
 static double aq_hist[AQ_BINS], aq_sum;
 static const double aq_start[3] = { 0.35, 0.9, 1.6 }, aq_floor[3] = { 0.2, 0.5, 0.9 };
 static double aq_t[3] = { 0.35, 0.9, 1.6 };
@@ -318,6 +338,10 @@ static void aq_load(void)
 			for (int i = 0; i < 4; i++)
 				if (!strncmp(line + 5, aq_word[i], strlen(aq_word[i])))
 					aq_last = i;
+		} else if (!strncmp(line, "top=", 4)) {
+			aq_top = atoi(line + 4);
+			if (aq_top < 0 || aq_top > AQ_TOP_MIN)
+				aq_top = 0;
 		} else if (v2 && !strncmp(line, "base=", 5)) {
 			char *p = line + 5, *end;
 
@@ -343,6 +367,8 @@ static void aq_load(void)
 		}
 	}
 	fclose(f);
+	if (aq_top >= AQ_TOP_MIN)
+		aq_last = -1;		/* no word from before the start */
 	if (n != AQ_BINS) {		/* damaged, older or missing: start again */
 		memset(aq_hist, 0, sizeof(aq_hist));
 		return;
@@ -365,6 +391,7 @@ static void aq_save(void)
 		fprintf(f, "v=2\n");
 		if (aq_level >= 0 || aq_last >= 0)
 			fprintf(f, "last=%s\n", aq_word[aq_level >= 0 ? aq_level : aq_last]);
+		fprintf(f, "top=%d\n", aq_top);
 		fprintf(f, "base=");
 		for (int i = 0; i < 24; i++)
 			fprintf(f, "%s%ld:%.4f", i ? " " : "", base_hour[i], base_max[i]);
@@ -380,7 +407,8 @@ static void aq_save(void)
 }
 
 /* retoon/voc. index and pct_baseline: how far the resistance is below
-   clean air, in %; d: the same in halvings; quality*: the word (above) */
+   clean air, in %; d: the same in halvings; quality*: the word (above).
+   state: warmup, ok, or no_reading (raw and the resistance only) */
 static void publish_voc(int raw, double lr, double base, double d, const char *state,
 			double tc, double rh, int have_trh)
 {
@@ -405,7 +433,7 @@ static void publish_voc(int raw, double lr, double base, double d, const char *s
 			"quality_steps=%.2f %.2f %.2f\nquality_learned_h=%.0f\n",
 			aq_word[aq_classify(d)], aq_sum < AQ_LEARNED, aq_trend(),
 			aq_t[0], aq_t[1], aq_t[2], aq_sum / 60);
-	} else {
+	} else if (!strcmp(state, "warmup")) {
 		fprintf(f, "index=0\n");
 		if (aq_last >= 0)
 			fprintf(f, "quality_last=%s\n", aq_word[aq_last]);
@@ -649,7 +677,7 @@ int main(int argc, char **argv)
 	}
 	int last_wake = -1;
 	time_t wake_sent = 0;
-	double aq_acc = 0;
+	double aq_acc = 0, raw_acc = 0;
 	int aq_n = 0;
 	time_t aq_min_t = 0, aq_saved = 0;
 
@@ -785,12 +813,14 @@ int main(int argc, char **argv)
 				if (d < 0)
 					d = 0;
 				aq_acc += d;
+				raw_acc += smooth;
 				aq_n++;
 				if (!aq_min_t)
 					aq_min_t = aq_saved = now;
 				if (now - aq_min_t >= 60) {
 					aq_minute(aq_acc / aq_n);
-					aq_acc = 0;
+					aq_top_minute(raw_acc / aq_n);
+					aq_acc = raw_acc = 0;
 					aq_n = 0;
 					aq_min_t = now;
 					if (now - aq_saved >= AQ_SAVE_S) {
@@ -798,7 +828,8 @@ int main(int argc, char **argv)
 						aq_saved = now;
 					}
 				}
-				publish_voc(raw, lr, base, d, "ok", tc, rh, have_trh);
+				publish_voc(raw, lr, base, d, aq_top >= AQ_TOP_MIN ? "no_reading" : "ok",
+					    tc, rh, have_trh);
 			}
 		}
 

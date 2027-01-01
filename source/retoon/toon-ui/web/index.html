@@ -86,7 +86,11 @@
       <canvas id="screen" width="1024" height="600" title="Click to tap on the ReToon"></canvas>
       <p class="hint">The ReToon's real screen; click in it to tap. Your changes appear after <b>Send to ReToon</b>
       at the top.</p>
-      <button id="refresh">Refresh</button>
+      <div class="row">
+        <button id="refresh">Refresh</button>
+        <button id="screen-enlarge">Enlarge</button>
+        <button id="screen-save-small" disabled>Save screenshot</button>
+      </div>
     </div>
   </div>
 
@@ -775,6 +779,14 @@
       <button type="submit" class="primary" id="wz-use">Use these settings</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="screen-dialog">
+  <canvas id="screen-large" width="1024" height="600" title="Click to tap on the ReToon"></canvas>
+  <div class="row end">
+    <button type="button" id="screen-save" class="primary" disabled>Save screenshot</button>
+    <button type="button" id="screen-close">Close</button>
+  </div>
 </dialog>
 
 <dialog id="copy-card-dialog">

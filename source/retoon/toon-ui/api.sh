@@ -860,7 +860,7 @@ JSON
 "boiler_message":"$(esc "$(val /run/toon/boiler message)")",
 "temperature":"$(esc "$(val /run/toon/climate temperature)")","humidity":"$(esc "$(val /run/toon/climate humidity)")",
 "mqtt":"$(esc "$(val /run/toon/ui mqtt)")",
-"m4":"$(esc "$(val /run/toon/m4 text)")","air":"$(esc "$([ "$(val /run/toon/voc state)" = warmup ] && echo measuring || val /run/toon/voc quality)")","air_last":"$(esc "$(val /run/toon/voc quality_last)")",
+"m4":"$(esc "$(val /run/toon/m4 text)")","air":"$(esc "$(case "$(val /run/toon/voc state)" in warmup) echo measuring ;; no_reading) echo none ;; *) val /run/toon/voc quality ;; esac)")","air_last":"$(esc "$(val /run/toon/voc quality_last)")",
 "air_trend":"$(esc "$(val /run/toon/voc quality_trend)")","air_learning":"$(esc "$(val /run/toon/voc quality_learning)")",
 "version":"$(esc "$(cat /etc/retoon-version 2>/dev/null)")",
 "system":"$(esc "$(sed -n 's/^VERSION_ID=//p' /etc/os-release) $(uname -r)")"}

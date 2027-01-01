@@ -89,6 +89,7 @@ static const char *const nl[][2] = {
 	{ "Moderate", "Matig" },
 	{ "Poor", "Slecht" },
 	{ "Measuring…", "Aan het meten…" },
+	{ "No reading", "Geen meting" },
 	{ "%s · measuring…", "%s · meten…" },
 	{ "Getting worse", "Wordt slechter" },
 	{ "Getting better", "Wordt beter" },
