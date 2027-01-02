@@ -313,7 +313,8 @@ static void info_line(lv_obj_t *parent, int y, const char *key, const char *valu
 void info_open(void)
 {
 	char host[64] = "", ip[64] = "-", url[96], pw[64] = "-", fp[128] = "", mode[16] = "";
-	char version[32] = "", st1[96], st2[96];
+	char version[32] = "", st1[96], st2[96], hidden[8] = "";
+	bool hide_login;
 	const char *scheme;
 	FILE *f;
 	struct ifaddrs *ifa, *i;
@@ -336,7 +337,10 @@ void info_open(void)
 					  ip, sizeof(ip));
 		freeifaddrs(ifa);
 	}
-	file_value(WEB_CONF, "password", pw, sizeof(pw));
+	file_value(WEB_CONF, "hide_login", hidden, sizeof(hidden));
+	hide_login = !strcmp(hidden, "1");
+	if (!hide_login)
+		file_value(WEB_CONF, "password", pw, sizeof(pw));
 	file_value(WEB_CONF, "http", mode, sizeof(mode));
 	file_value("/run/toon/web", "fingerprint", fp, sizeof(fp));
 	scheme = fp[0] && strcmp(mode, "on") ? "https" : "http";
@@ -378,14 +382,15 @@ void info_open(void)
 	snprintf(url, sizeof(url), "%s://%s.local/", scheme, host);
 	info_line(info_win, S(200), tr("or"), url);
 	info_line(info_win, S(240), tr("User name"), "admin");
-	info_line(info_win, S(280), tr("Password"), pw);
+	if (!hide_login)
+		info_line(info_win, S(280), tr("Password"), pw);
 	info_line(info_win, S(330), "Home Assistant", status_text(ha_status(), st1, sizeof(st1)));
 	info_line(info_win, S(366), "MQTT", status_text(mqtt_status(), st2, sizeof(st2)));
 	info_line(info_win, S(402), tr("Name"), host);
 
 	/* scan to open the web interface already logged in: the address, not
 	   the .local name, which not every phone can look up */
-	if (strcmp(ip, "-") && strcmp(pw, "-")) {
+	if (!hide_login && strcmp(ip, "-") && strcmp(pw, "-")) {
 		char user[16], pass[200], login[300];
 		lv_obj_t *qr, *frame;
 
