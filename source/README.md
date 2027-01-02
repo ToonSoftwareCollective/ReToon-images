@@ -115,8 +115,8 @@ cp ~/retoon-release/retoon-my-1/files.sha256 files-toon2.sha256
 python3 -m http.server 8000
 ```
 
-Then log in on the Toon over SSH as `root` (the password set in the web
-interface, or `toon`) and run:
+Then log in on the Toon over SSH as `root` (see below for the separate
+SSH password) and run:
 
 ```sh
 TOON_UPDATE_SRC=http://<address of your computer>:8000 toon-update install
@@ -133,6 +133,74 @@ uses your archive instead of downloading the latest release.
 **Automatic updates.** In the web interface, under System, "Update by
 itself" installs the newest official release when it finds one, and that
 replaces your own image. Set it to off while you run your own build.
+
+## First SSH login after installing ReToon
+
+Once ReToon is running, connect from a terminal on your computer:
+
+```sh
+ssh root@toon-example.local
+```
+
+Replace `toon-example.local` with the name or address shown on its info
+screen (tap the Home Assistant or MQTT icon). The initial SSH password is
+`toon`. Change it under
+**System → Security → Password for SSH (user root)** in the web interface.
+If you already set your own SSH password, use that one.
+
+These are two separate logins: the web interface uses `admin` and its own
+password; SSH uses `root`. Changing one does not change the other. Any password
+shown on the info screen is the web password, not the SSH password. An SSH key
+can also be used. Do not copy passwords or keys into issues or logs you share.
+
+## Installing from the original software over SSH
+
+This route is for a **rooted Toon still running the original software**, with
+the ReToon setup app already installed. Log in using that Toon's existing
+root access; the ReToon SSH password above only applies after ReToon starts.
+For a Toon already running ReToon, use its updater as described in step 6.
+
+Check the setup app and available space first:
+
+```sh
+cd /qmf/qml/apps/retoon
+./retoon.sh check
+cat /tmp/retoon.status
+df -h /mnt/data
+```
+
+Read the status before continuing: `check` can exit successfully while its
+JSON reports `error`. It checks the files and writes a status; it does not
+install or reboot. The installer checks the required space again itself.
+
+Install while keeping control over when to reboot:
+
+```sh
+(
+  trap '' HUP
+  RETOON_NO_REBOOT=1 ./retoon.sh install > /tmp/retoon-install.out 2>&1
+  result=$?
+  echo "exit=$result" >> /tmp/retoon-install.out
+  exit "$result"
+)
+cat /tmp/retoon.status
+tail -n 30 /tmp/retoon-install.out
+tail -n 30 /var/log/retoon.log
+df -h /mnt/data
+```
+
+`RETOON_NO_REBOOT=1` prevents the final reboot; it is **not a dry run**:
+the installer still writes the system and start-up files. Ignoring HUP
+helps the installer finish if the SSH session drops. Reconnect and inspect
+the status and logs before starting another installation.
+
+Continue only when the command succeeded (`exit=0`) and the status says
+`ready` with everything in place. If it reports an error, inspect the logs
+and resolve it before rebooting. When ready, run:
+
+```sh
+reboot
+```
 
 ## Updating to a newer version
 
